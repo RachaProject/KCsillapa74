@@ -68,12 +68,14 @@ const API = (() => {
   }
   const b64 = blob => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1]); r.onerror = rej; r.readAsDataURL(blob); });
 
-  async function enqueue(file, itemId, sender) {
+  /** opt = { kind: 'train', slot: 1|2 } สำหรับรูปฝึกซ้อม (ส่งไฟล์เดียว 2000px ไม่มีขั้นต้นฉบับ) */
+  async function enqueue(file, itemId, sender, opt) {
     const img = await decode(file);
-    const web = await toJpeg(img, 1600, 0.85);
-    const orig = await toJpeg(img, 4000, 0.92);
+    const train = opt && opt.kind === 'train';
+    const web = await toJpeg(img, train ? 2000 : 1600, 0.85);
+    const orig = train ? null : await toJpeg(img, 4000, 0.92);
     const id = 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
-    await qPut({ id, itemId, sender, web, orig, stage: 'web', created: Date.now(), error: '' });
+    await qPut({ id, itemId, sender, web, orig, kind: train ? 'train' : '', slot: train ? opt.slot : 0, stage: 'web', created: Date.now(), error: '' });
     return id;
   }
 
@@ -88,7 +90,8 @@ const API = (() => {
       for (const e of await qAll()) {
         try {
           if (e.stage === 'web') {
-            await post({ a: 'upload', clientId: e.id, itemId: e.itemId, sender: e.sender, b64: await b64(e.web) }, 120000);
+            await post({ a: 'upload', clientId: e.id, itemId: e.itemId, sender: e.sender, kind: e.kind || '', slot: e.slot || 0, b64: await b64(e.web) }, 120000);
+            if (e.kind === 'train') { await qDel(e.id); onChange && onChange(); continue; }
             e.stage = 'orig'; e.error = ''; await qPut(e); onChange && onChange();
           }
           if (e.stage === 'orig') {

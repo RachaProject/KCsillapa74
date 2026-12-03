@@ -9,7 +9,7 @@
   let localQ = [];           // คิวรูปที่ยังส่งไม่เสร็จในเครื่องนี้
   let admin = ss.get('kc74pw') || '';
   let busy = false;          // กำลังส่งรูปจากหน้ารายการ
-  const state = { page: 'results', day: 'all', q: '', item: null, rDay: 'all', rSub: 'all', rMed: 'all', pDay: 'all' };
+  const state = { page: 'results', day: 'all', q: '', item: null, rDay: 'all', rSub: 'all', rMed: 'all', pDay: 'all', pMode: '' };
 
   /* ================= โหลดข้อมูล ================= */
   async function load(silent) {
@@ -37,9 +37,23 @@
   const days = () => [...new Set(D.items.map(i => i.date))];
   const needOf = n => n <= 3 ? n : Math.ceil(n * 0.7);   // ตรงกับ CFG.SMALL_TEAM / MIN_RATIO ในหลังบ้าน
   const photosOf = id => (D.photos[id] || []);
+  /* ----- รูปฝึกซ้อม: ช่อง 1 และ 2 (รูปล่าสุดของแต่ละช่อง) ----- */
+  const trainDue = () => Date.parse(D.trainDue || '2026-12-08T23:59:59+07:00');
+  const afterDue = () => Date.now() > trainDue();
+  const daysLeft = () => Math.max(0, Math.floor((trainDue() - Date.now()) / 86400000));
+  const leftTxt = () => daysLeft() ? `เหลือ ${daysLeft()} วัน` : 'วันนี้วันสุดท้าย';
+  function trainOf(it) {
+    const r = { 1: null, 2: null, redo: { 1: false, 2: false }, pend: { 1: false, 2: false } };
+    (D.train && D.train[it.id] || []).slice().sort((a, b) => a.time - b.time).forEach(p => { if (p.slot === 1 || p.slot === 2) r[p.slot] = p; });
+    [1, 2].forEach(s => { if (r[s] && r[s].admin === 'ให้ส่งใหม่') { r[s] = null; r.redo[s] = true; } });
+    localQ.forEach(q => { if (q.itemId === it.id && q.kind === 'train') r.pend[q.slot] = true; });
+    return r;
+  }
+  const trainN = it => { const t = trainOf(it); return (t[1] ? 1 : 0) + (t[2] ? 1 : 0); };
+  const trainChip = it => { const n = trainN(it); return `<span class="chip ${n === 2 ? 'green' : n ? 'amber' : 'gray'}">ซ้อม ${n === 2 ? '✓' : n + '/2'}</span>`; };
   function photoState(it) {
     const ps = photosOf(it.id).filter(p => p.admin !== 'ให้ส่งใหม่');
-    const pend = localQ.some(q => q.itemId === it.id && q.stage === 'web');
+    const pend = localQ.some(q => q.itemId === it.id && q.stage === 'web' && q.kind !== 'train');
     if (!ps.length) return pend ? 'queue' : (photosOf(it.id).length ? 'redo' : 'none');
     if (ps.some(p => p.admin === 'ผ่าน' || p.ai === 'ผ่าน')) return 'pass';
     if (ps.some(p => p.ai === 'เตือน' || p.ai === 'ตรวจไม่ได้')) return 'warn';
@@ -81,7 +95,7 @@
   function pageSend() {
     $('#main').innerHTML = `
       <h2>ส่งรูปรายงาน</h2>
-      <p class="muted">เลือกรายการแข่งขัน แล้วส่ง <b>รูปหมู่นักเรียน</b> 1 รูป (ทีม 1–3 คน ต้องครบ / ทีมใหญ่ อย่างน้อย 70%)</p>
+      <p class="muted">เลือกรายการแข่งขัน แล้วส่ง <b>รูปฝึกซ้อม 2 รูป</b> (ภายใน 8 ธ.ค.) และ <b>รูปหมู่วันแข่ง 1 รูป</b></p>
       ${dayChips('day')}
       <input id="q" class="search" type="search" placeholder="ค้นหา: ชื่อรายการ เลขที่ ชื่อนักเรียน หรือครู" value="${esc(state.q)}">
       <div class="list" id="itemList"></div>`;
@@ -97,7 +111,7 @@
         <button class="row" data-id="${esc(i.id)}">
           <span class="no">${esc(i.no)}</span>
           <span class="grow"><b>${esc(i.name)}</b><small>${esc(i.subject)} · ${esc(i.date)} · นักเรียน ${i.students.length} คน</small></span>
-          ${chip(photoState(i))}
+          <span class="chips2">${trainChip(i)}${photoState(i) === 'none' ? '<span class="chip gray">แข่ง –</span>' : chip(photoState(i))}</span>
         </button>`).join('') || '<p class="muted">ไม่พบรายการ</p>';
     document.querySelectorAll('.row[data-id]').forEach(b => b.onclick = () => { state.item = b.dataset.id; render(); window.scrollTo(0, 0); });
   }
@@ -106,7 +120,7 @@
   function pageItem() {
     const it = D.items.find(i => i.id === state.item);
     if (!it) { state.item = null; return render(); }
-    const ps = photosOf(it.id), mine = localQ.filter(x => x.itemId === it.id);
+    const ps = photosOf(it.id), mine = localQ.filter(x => x.itemId === it.id && x.kind !== 'train');
     $('#main').innerHTML = `
       <button class="back" id="back">← กลับไปเลือกรายการ</button>
       <div class="card">
@@ -116,8 +130,10 @@
         <h3>นักเรียน ${it.students.length} คน</h3><ol>${it.students.map(s => `<li>${esc(s)}</li>`).join('')}</ol>
         <h3>ครูผู้ฝึกซ้อม</h3><ul>${it.teachers.map(s => `<li>${esc(s)}</li>`).join('')}</ul>
       </div>
-      <div class="card">
-        <h3>ส่งรูปรวม</h3>
+      ${afterDue() ? '' : trainBox(it)}
+      <div class="card box-group">
+        <div class="boxhead"><h3>🏅 รูปหมู่วันแข่ง</h3>${photoState(it) === 'none' ? '<span class="chip gray">ยังไม่ส่ง</span>' : chip(photoState(it))}</div>
+        <p class="muted">ส่งวันแข่ง 9–11 ธ.ค. · 1 รูป · AI ตรวจจำนวนนักเรียน · ใช้ทำภาพแสดงความยินดี</p>
         <p class="muted">ถ่ายให้เห็น${needOf(it.students.length) === it.students.length ? `<b>นักเรียนครบ ${it.students.length} คน</b>` : `<b>นักเรียนอย่างน้อย ${needOf(it.students.length)} จาก ${it.students.length} คน</b>`} หน้าชัด ไม่ย้อนแสง (มีครูอยู่ในรูปได้)</p>
         <label class="pick">📷 ถ่ายรูป / เลือกรูป<input type="file" id="file" accept="image/*"></label>
         <div id="prev"></div>
@@ -125,7 +141,7 @@
         <button class="primary" id="send" disabled>ส่งรูป</button>
       </div>
       <div class="card">
-        <h3>รูปที่ส่งแล้ว</h3>
+        <h3>รูปหมู่ที่ส่งแล้ว</h3>
         ${mine.map(m => `<div class="ph"><span>⏳ รอส่งจากเครื่องนี้</span><small>${esc(m.error || 'กำลังส่ง…')}</small></div>`).join('')}
         ${ps.map(p => `<div class="ph">
             <span>${new Date(p.time).toLocaleString('th-TH', { dateStyle: 'short', timeStyle: 'short' })}${p.sender ? ' · ' + esc(p.sender) : ''}</span>
@@ -134,7 +150,8 @@
               <button class="sm" data-rev="${esc(p.id)}" data-v="ผ่าน">ผ่าน</button>
               <button class="sm" data-rev="${esc(p.id)}" data-v="ให้ส่งใหม่">ให้ส่งใหม่</button></span>
           </div>`).join('') || (mine.length ? '' : '<p class="muted">ยังไม่มีรูป</p>')}
-      </div>`;
+      </div>
+      ${afterDue() ? trainBox(it) : ''}`;
     $('#back').onclick = () => { if (busy) return; state.item = null; render(); };
     let file = null;
     $('#file').onchange = e => {
@@ -144,9 +161,32 @@
     $('#send').onclick = async () => {
       $('#send').disabled = true;
       ls.set('kc74sender', $('#sender').value.trim());
-      startSend(() => API.enqueue(file, it.id, $('#sender').value.trim()));
+      startSend(() => API.enqueue(file, it.id, $('#sender').value.trim()), { label: 'รูปหมู่วันแข่ง' });
     };
+    document.querySelectorAll('[data-slot]').forEach(inp => inp.onchange = e => {
+      const f = e.target.files[0]; if (!f) return;
+      const slot = Number(inp.dataset.slot);
+      const sender = ($('#sender') && $('#sender').value.trim()) || ls.get('kc74sender') || '';
+      startSend(() => API.enqueue(f, it.id, sender, { kind: 'train', slot }), { train: true, label: 'รูปฝึกซ้อม รูปที่ ' + slot });
+    });
     bindAdminPhotoButtons();
+  }
+  function trainBox(it) {
+    const t = trainOf(it), n = trainN(it), late = afterDue();
+    const slot = s => {
+      const p = t[s];
+      const inner = t.pend[s] ? `<b>⏳</b><span>รูปที่ ${s}</span><small>รอส่งจากเครื่องนี้</small>`
+        : p ? `<b>✓</b><span>รูปที่ ${s}</span><small>ส่งแล้ว ${new Date(p.time).toLocaleDateString('th-TH', { day: 'numeric', month: 'short' })} · กดเพื่อเปลี่ยน</small>`
+        : t.redo[s] ? `<b>📷</b><span>รูปที่ ${s}</span><small class="warnt">แอดมินขอให้ส่งใหม่</small>`
+        : `<b>📷</b><span>รูปที่ ${s}</span><small>กดเพื่อถ่าย / เลือกรูป</small>`;
+      return `<div><label class="slot ${p ? 'done' : ''}">${inner}<input type="file" accept="image/*" data-slot="${s}"></label>
+        ${p ? `<span class="adminonly slotadm"><button class="sm" data-view="${esc(p.id)}">ดูรูป</button><button class="sm" data-rev="${esc(p.id)}" data-v="ให้ส่งใหม่">ให้ส่งใหม่</button></span>` : ''}</div>`;
+    };
+    return `<div class="card box-train ${late ? 'small' : ''}">
+        <div class="boxhead"><h3>🏃 รูปฝึกซ้อม</h3><span class="chip ${n === 2 ? 'green' : n ? 'amber' : 'gray'}">${n}/2</span></div>
+        <p class="muted">${late ? 'เลยกำหนดส่ง (8 ธ.ค.69) แล้ว ยังส่งเพิ่มได้' : `ส่งภายใน <b>8 ธ.ค.69</b> (${leftTxt()})`} · ถ่ายตอนซ้อม 2 รูป ไม่ต้องเห็นนักเรียนครบ</p>
+        <div class="slots">${slot(1)}${slot(2)}</div>
+      </div>`;
   }
   /* ---------- ป็อปอัพการส่งรูป (เต็มจอ) ---------- */
   function pop(kind, html, buttons) {
@@ -157,12 +197,13 @@
     (buttons || []).forEach((b, k) => el.querySelector(`[data-pb="${k}"]`).onclick = b[1]);
   }
   function closePop() { const el = $('#sendPop'); if (el) el.hidden = true; }
-  const steps = (n, note) => `<div class="spin big"></div>
-    <h2>กำลังบันทึกรูป</h2>
-    <ol class="steps"><li class="${n > 1 ? 'done' : 'now'}">ส่งรูป</li><li class="${n === 2 ? 'now' : ''}">บันทึกไฟล์ต้นฉบับ (ความละเอียดเต็ม)</li></ol>
+  const steps = (n, note, o) => `<div class="spin big"></div>
+    <h2>กำลังบันทึก${esc(o.label || 'รูป')}</h2>
+    ${o.train ? '<ol class="steps"><li class="now">ส่งรูป</li></ol>' : `<ol class="steps"><li class="${n > 1 ? 'done' : 'now'}">ส่งรูป</li><li class="${n === 2 ? 'now' : ''}">บันทึกไฟล์ต้นฉบับ (ความละเอียดเต็ม)</li></ol>`}
     ${note ? `<p class="popnote">${note}</p>` : ''}
     <p class="dont">อย่าเพิ่งปิดหน้านี้</p>`;
-  async function startSend(makeQ) {
+  async function startSend(makeQ, o) {
+    o = o || {};
     const guard = e => { e.preventDefault(); e.returnValue = ''; };
     window.addEventListener('beforeunload', guard);
     busy = true;
@@ -174,7 +215,7 @@
       tick = setInterval(async () => {
         const e = (await API.queue()).find(x => x.id === qid);
         if (!e) return;
-        pop('busy', steps(e.stage === 'web' ? 1 : 2, e.error ? 'ส่งไม่ผ่าน (' + esc(e.error) + ') กำลังลองใหม่…' : ''));
+        pop('busy', steps(e.stage === 'web' ? 1 : 2, e.error ? 'ส่งไม่ผ่าน (' + esc(e.error) + ') กำลังลองใหม่…' : '', o));
       }, 700);
       let left = true;
       for (let k = 0; k < 3 && left; k++) {
@@ -186,10 +227,10 @@
       if (left) {
         pop('warn', `<div class="popicon">!</div><h2>ยังบันทึกไม่ครบ</h2>
           <p>รูปเก็บไว้ในเครื่องนี้แล้ว <b>ไม่ต้องถ่ายใหม่</b><br>ระบบจะส่งต่อเองเมื่อเน็ตดีขึ้น กรุณาเปิดหน้านี้ค้างไว้ หรือกลับมาเปิดใหม่ด้วยเบราว์เซอร์เดิม</p>`,
-          [['ลองส่งอีกครั้ง', () => startSend(async () => qid)], ['ปิด', () => { closePop(); load(true); }]]);
+          [['ลองส่งอีกครั้ง', () => startSend(async () => qid, o)], ['ปิด', () => { closePop(); load(true); }]]);
       } else {
         try { navigator.vibrate && navigator.vibrate([80, 60, 80]); } catch (e) { }
-        pop('ok', `<div class="popicon">✓</div><h2>บันทึกครบแล้ว</h2><p class="big">ปิดหน้านี้ได้เลย</p><p class="muted">AI จะตรวจรูปภายในไม่กี่นาที</p>`,
+        pop('ok', `<div class="popicon">✓</div><h2>บันทึก${esc(o.label || 'รูป')}แล้ว</h2><p class="big">ปิดหน้านี้ได้เลย</p><p class="muted">${o.train ? 'ส่งรูปฝึกซ้อมให้ครบ 2 รูปนะครับ' : 'AI จะตรวจรูปภายในไม่กี่นาที'}</p>`,
           [['ตกลง', () => { closePop(); load(true); }]]);
       }
     } catch (e) {
@@ -402,7 +443,13 @@
   }
 
   /* ---------- การส่งรูป ---------- */
+  const modeTabs = () => {
+    const m = state.pMode || (afterDue() ? 'group' : 'train');
+    return `<div class="seg"><button data-pmode="train" class="${m === 'train' ? 'on' : ''}">🏃 รูปฝึกซ้อม</button><button data-pmode="group" class="${m === 'group' ? 'on' : ''}">🏅 รูปหมู่วันแข่ง</button></div>`;
+  };
+  const bindMode = () => document.querySelectorAll('[data-pmode]').forEach(b => b.onclick = () => { state.pMode = b.dataset.pmode; render(); });
   function pageProgress() {
+    if ((state.pMode || (afterDue() ? 'group' : 'train')) === 'train') return pageTrain();
     const its = D.items.filter(i => state.pDay === 'all' || i.date === state.pDay);
     const g = { none: [], redo: [], queue: [], wait: [], warn: [], pass: [] };
     its.forEach(i => g[photoState(i)].push(i));
@@ -414,6 +461,7 @@
     const lastNote = i => { const p = photosOf(i.id).slice(-1)[0]; return p && p.aiNote ? `<small class="warnt">${esc(p.aiNote)}</small>` : ''; };
     $('#main').innerHTML = `
       <h2>สรุปการส่งรูปรายงาน</h2>
+      ${modeTabs()}
       ${dayChips('pDay')}
       <div class="progress"><i style="width:${pct}%"></i><span>ส่งแล้ว ${sent} / ${its.length} รายการ (${pct}%)</span></div>
       <div class="stats">${stat('ยังไม่ส่ง', g.none.length + g.redo.length)}${stat('รอ AI ตรวจ', g.wait.length)}${stat('AI เตือน', g.warn.length)}${stat('ผ่าน', g.pass.length)}</div>
@@ -422,7 +470,7 @@
       <div class="adminonly btnrow"><button class="sm" id="copyMissing">คัดลอกรายการที่ยังไม่ส่ง (วางใน LINE)</button>
         <button class="sm" id="aiNow">สั่ง AI ตรวจตอนนี้</button><span id="pmsg" class="muted"></span></div>
       ${sec('❗ ให้ส่งใหม่', g.redo)}${sec('ยังไม่ส่ง', g.none)}${sec('⚠ AI เตือน', g.warn, lastNote)}${sec('⏳ รอ AI ตรวจ', g.wait)}${sec('⏳ รอส่งจากเครื่องนี้', g.queue)}${sec('✓ ผ่าน', g.pass)}`;
-    bindChips('pDay');
+    bindChips('pDay'); bindMode();
     document.querySelectorAll('[data-open]').forEach(r => r.onclick = () => { state.page = 'send'; state.item = r.dataset.open; render(); window.scrollTo(0, 0); });
     if (admin) {
       $('#copyMissing').onclick = async () => {
@@ -438,6 +486,73 @@
         try { await API.post({ a: 'aiNow', pw: admin }, 330000); await load(true); } catch (err) { alertMsg(err.message); }
       };
     }
+  }
+
+  /* ---------- การส่งรูปฝึกซ้อม + PDF ---------- */
+  const subjects = () => [...new Set(D.items.map(i => i.subject))];
+  function pageTrain() {
+    const its = D.items;
+    const g = { 0: [], 1: [], 2: [] }; its.forEach(i => g[trainN(i)].push(i));
+    const pct = Math.round(g[2].length / its.length * 100);
+    const sec = (title, arr) => arr.length ? `<div class="card"><h3>${title} (${arr.length})</h3>${arr.map(i => `
+      <div class="prow" data-open="${esc(i.id)}"><span class="no">${esc(i.no)}</span><span class="grow"><b>${esc(i.name)}</b>
+      <small>${esc(i.subject)} · ครู: ${esc(i.teachers.join(', '))}</small></span>${trainChip(i)}</div>`).join('')}</div>` : '';
+    $('#main').innerHTML = `
+      <h2>สรุปการส่งรูปรายงาน</h2>
+      ${modeTabs()}
+      <p class="muted">${afterDue() ? 'เลยกำหนดส่งรูปฝึกซ้อม (8 ธ.ค.69) แล้ว' : `กำหนดส่งรูปฝึกซ้อม <b>8 ธ.ค.69</b> (${leftTxt()})`}</p>
+      <div class="progress"><i style="width:${pct}%"></i><span>ครบ 2 รูปแล้ว ${g[2].length} / ${its.length} รายการ (${pct}%)</span></div>
+      <div class="stats">${stat('ยังไม่ส่ง', g[0].length)}${stat('ส่ง 1 รูป', g[1].length)}${stat('ครบ 2 รูป', g[2].length)}</div>
+      <div class="card adminonly"><h3>📄 PDF รายงานการฝึกซ้อม (เสนอฝ่ายบริหาร)</h3>
+        <p class="muted">แยกไฟล์ตามกลุ่มสาระ · หน้าแรกเป็นหน้าสรุป · รายการละ 1 หน้า</p>
+        ${subjects().map(sub => { const a = its.filter(i => i.subject === sub); const d = a.filter(i => trainN(i) === 2).length;
+          return `<div class="prow"><span class="grow"><b>${esc(sub)}</b><small>${a.length} รายการ · ครบ ${d}</small></span><button class="sm" data-pdf="${esc(sub)}">PDF</button></div>`; }).join('')}
+        <div class="btnrow"><button class="sm" id="pdfAll">📦 ทุกกลุ่มสาระ (ZIP)</button></div>
+        <div id="pdfMsg" class="muted"></div>
+        <button class="sm" id="copyTrain">คัดลอกรายการที่ยังส่งไม่ครบ (วางใน LINE)</button><span id="pmsg" class="muted"></span>
+      </div>
+      ${sec('ยังไม่ส่ง', g[0])}${sec('ส่งแล้ว 1 รูป', g[1])}${sec('✓ ครบ 2 รูป', g[2])}`;
+    bindMode();
+    document.querySelectorAll('[data-open]').forEach(r => r.onclick = () => { state.page = 'send'; state.item = r.dataset.open; render(); window.scrollTo(0, 0); });
+    if (!admin) return;
+    document.querySelectorAll('[data-pdf]').forEach(b => b.onclick = async () => {
+      const t = b.textContent; b.disabled = true;
+      try { const r = await subjectPdf(b.dataset.pdf, n => b.textContent = n); saveBlob(r.blob, r.name); }
+      catch (e) { alertMsg(e.message); }
+      b.disabled = false; b.textContent = t;
+    });
+    $('#pdfAll').onclick = async e => {
+      const btn = e.target; btn.disabled = true; const m = $('#pdfMsg'); const zip = new JSZip();
+      try {
+        const subs = subjects();
+        for (let k = 0; k < subs.length; k++) {
+          const r = await subjectPdf(subs[k], n => m.textContent = `กลุ่มสาระ ${k + 1}/${subs.length} (${subs[k]}) · ${n}`);
+          zip.file(r.name, r.blob);
+        }
+        m.textContent = 'กำลังรวมไฟล์…';
+        saveBlob(await zip.generateAsync({ type: 'blob' }), `รายงานการฝึกซ้อม_ทุกกลุ่มสาระ_${new Date().toISOString().slice(0, 10)}.zip`);
+        m.textContent = '✓ เสร็จแล้ว';
+      } catch (err) { m.textContent = ''; alertMsg(err.message); }
+      btn.disabled = false;
+    };
+    $('#copyTrain').onclick = async () => {
+      const miss = its.filter(i => trainN(i) < 2);
+      const txt = `🏃 รายการที่ยังส่งรูปฝึกซ้อมไม่ครบ ${miss.length} รายการ (กำหนดส่ง 8 ธ.ค.69)\n` +
+        subjects().map(sub => { const a = miss.filter(i => i.subject === sub); return a.length ? `\n【${sub}】\n` + a.map(i => `• ${i.no} ${i.name} (${trainN(i)}/2) — ${i.teachers.join(', ')}`).join('\n') : ''; }).join('') +
+        `\n\nส่งรูปได้ที่ ${location.href.split('#')[0]}`;
+      try { await navigator.clipboard.writeText(txt); $('#pmsg').textContent = ' ✓ คัดลอกแล้ว'; }
+      catch (e) { openModal(`<textarea style="width:100%;height:50vh">${esc(txt)}</textarea>`); }
+    };
+  }
+  let logoP = null;
+  async function subjectPdf(sub, progress) {
+    const items = D.items.filter(i => i.subject === sub).sort((a, b) => a.no - b.no);
+    if (!logoP) logoP = R.loadImg('assets/logo74.png').catch(() => null);
+    const total = Report.photoCount(items, trainOf);
+    progress('กำลังโหลดรูป…');
+    const blob = await Report.buildPdf(sub, items, { trainOf, photoImage: p => photoImage(p), cfg: D.config, logo: await logoP,
+      onStep: n => progress(`โหลดรูป ${n}/${total}`) });
+    return { blob, name: `รายงานการฝึกซ้อม_${sub.replace(/[\\/:*?"<>|]+/g, '-')}.pdf` };
   }
 
   /* ================= แอดมิน / modal ================= */

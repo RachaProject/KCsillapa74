@@ -98,3 +98,19 @@ details{margin-top:10px}summary{cursor:pointer;color:var(--g);font-weight:700}
 .popbtns{display:grid;gap:8px;margin-top:14px}.popbtns button{width:100%;padding:14px;border-radius:12px;font-size:18px;font-weight:700;border:1px solid #c9d6ce;background:#fff}
 .popbtns .primary{border:0;margin:0;background:#1e8e4a;color:#fff}
 .pop.warn .popbtns .primary{background:#e0a100;color:#1f1500}.pop.err .popbtns .primary{background:#c62828}
+/* รูปฝึกซ้อม */
+.chips2{display:flex;flex-direction:column;gap:4px;align-items:flex-end}
+.boxhead{display:flex;justify-content:space-between;align-items:center;gap:8px}.boxhead h3{margin:0}
+.box-train{border:2px solid #e0a100}.box-train h3{color:#8a5a00}
+.box-group{border:2px solid #1e8e4a}.box-group h3{color:#126b35}
+.box-train.small{opacity:.9}
+.slots{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:8px}
+.slot{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;aspect-ratio:4/3;border:2px dashed #b9c6be;border-radius:14px;cursor:pointer;text-align:center;padding:6px;background:#fafcfb}
+.slot b{font-size:28px;line-height:1}.slot span{font-weight:700}.slot small{font-size:12px;color:#5b6a62}
+.slot.done{border:2px solid #1e8e4a;background:#e7f5ec}.slot.done b{color:#1e8e4a}
+.slot input{display:none}
+.slotadm{display:none;gap:4px;justify-content:center;margin-top:4px}
+body.is-admin .slotadm{display:flex}
+.seg{display:grid;grid-template-columns:1fr 1fr;background:#e8eeea;border-radius:12px;padding:4px;margin:6px 0 10px}
+.seg button{border:0;background:transparent;padding:10px;border-radius:9px;font:inherit;font-weight:700;color:#4a5a51;cursor:pointer}
+.seg button.on{background:#fff;color:#0b6b2e;box-shadow:0 1px 3px rgba(0,0,0,.12)}

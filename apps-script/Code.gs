@@ -24,13 +24,16 @@ const CFG = {
   SMALL_TEAM: 3, MIN_RATIO: 0.7,
   // หน้าประกาศผลของเขต (สรุปเหรียญรางวัลของโรงเรียน)
   RESULTS_URL: 'https://mskyt.ssk.in.th/sm74/p_list.php?scid=153',
+  // กำหนดส่งรูปฝึกซ้อม (สิ้นวัน)
+  TRAIN_DUE: '2026-12-08T23:59:59+07:00',
 };
 
 const ITEM_COLS = ['รหัส', 'ลำดับที่', 'รายการแข่งขัน', 'กลุ่มสาระ', 'วันแข่ง', 'สถานที่',
   'นักเรียน (บรรทัดละคน)', 'ครู (บรรทัดละคน)', 'ผล', 'อันดับ', 'คะแนน', 'ตัวแทน', 'หมายเหตุ'];
 const PHOTO_COLS = ['เวลา', 'photoId', 'รหัสรายการ', 'fileId (ภาพเว็บ)', 'fileId (ต้นฉบับ)', 'ผู้ส่ง',
-  'AI สถานะ', 'AI นับนักเรียน', 'AI หมายเหตุ', 'แอดมิน', 'AI ลองแล้ว'];
-const AI = { WAIT: 'รอตรวจ', PASS: 'ผ่าน', WARN: 'เตือน', FAIL: 'ตรวจไม่ได้' };
+  'AI สถานะ', 'AI นับนักเรียน', 'AI หมายเหตุ', 'แอดมิน', 'AI ลองแล้ว', 'ประเภท', 'ช่อง'];
+const AI = { WAIT: 'รอตรวจ', PASS: 'ผ่าน', WARN: 'เตือน', FAIL: 'ตรวจไม่ได้', SKIP: 'ไม่ตรวจ' };
+const KIND = { TRAIN: 'ฝึกซ้อม', OLD: 'ฝึกซ้อม (แทนแล้ว)' };
 
 /* ============================ ติดตั้ง ============================ */
 
@@ -134,18 +137,24 @@ function publicData_() {
     id: i.id, no: i.no, name: i.name, subject: i.subject, date: i.date, venue: i.venue,
     students: i.students, teachers: i.teachers, result: i.result, rank: i.rank, score: i.score,
   }));
-  const photos = {};
-  readPhotos_().forEach(p => {
+  const photos = {}, train = {};
+  const all = readPhotos_();
+  all.forEach(p => {
+    if (p.kind === KIND.OLD) return;
+    if (p.kind === KIND.TRAIN) {
+      (train[p.itemId] = train[p.itemId] || []).push({ id: p.photoId, time: p.time, slot: p.slot, sender: p.sender, admin: p.admin });
+      return;
+    }
     (photos[p.itemId] = photos[p.itemId] || []).push({
       id: p.photoId, time: p.time, hasOrig: !!p.origId, sender: p.sender,
       ai: p.ai, aiCount: p.aiCount, aiNote: p.aiNote, admin: p.admin,
     });
   });
-  const pending = readPhotos_().filter(p => p.ai === AI.WAIT).length;
+  const pending = all.filter(p => p.ai === AI.WAIT).length;
   return {
     config: { school: CFG.SCHOOL, event: CFG.EVENT, level: CFG.LEVEL, aiReady: !!key_(), aiLast: PropertiesService.getScriptProperties().getProperty('AI_LAST') || '',
       syncLast: PropertiesService.getScriptProperties().getProperty('SYNC_LAST') || '' },
-    items, photos, aiPending: pending, now: new Date().getTime(),
+    items, photos, train, trainDue: CFG.TRAIN_DUE, aiPending: pending, now: new Date().getTime(),
   };
 }
 
@@ -180,11 +189,23 @@ function upload_(b) {
   if (dup) return { photoId, dup: true };
   const folder = itemFolder_(item);
   const stamp = Utilities.formatDate(new Date(), CFG.TZ, 'yyyyMMdd-HHmmss');
-  const name = item.id + '_' + stamp + '_web.jpg';
+  const train = b.kind === 'train';
+  const slot = train ? (Number(b.slot) === 2 ? 2 : 1) : '';
+  const name = train ? 'ซ้อม_' + item.id + '_รูป' + slot + '_' + stamp + '.jpg' : item.id + '_' + stamp + '_web.jpg';
   const file = folder.createFile(Utilities.newBlob(Utilities.base64Decode(b.b64), 'image/jpeg', name));
   const lock = LockService.getScriptLock(); lock.waitLock(20000);
   try {
-    photosSheet_().appendRow([new Date(), photoId, item.id, file.getId(), '', String(b.sender || '').slice(0, 60), AI.WAIT, '', '', '', 0]);
+    const sh = photosSheet_();
+    if (sh.getRange(1, 12).getValue() !== 'ประเภท') sh.getRange(1, 1, 1, PHOTO_COLS.length).setValues([PHOTO_COLS]);
+    if (train) {   // รูปใหม่แทนรูปเดิมในช่องเดียวกัน
+      readPhotos_().forEach(p => {
+        if (p.itemId === item.id && p.kind === KIND.TRAIN && p.slot === slot) {
+          const r = findPhotoRow_(sh, p.photoId); if (r) sh.getRange(r, 12).setValue(KIND.OLD);
+        }
+      });
+    }
+    sh.appendRow([new Date(), photoId, item.id, file.getId(), '', String(b.sender || '').slice(0, 60),
+      train ? AI.SKIP : AI.WAIT, '', '', '', 0, train ? KIND.TRAIN : '', slot]);
   } finally { lock.releaseLock(); }
   return { photoId };
 }
@@ -491,6 +512,7 @@ function readPhotos_() {
     time: r[0] instanceof Date ? r[0].getTime() : 0, photoId: String(r[1]), itemId: String(r[2]),
     fileId: String(r[3]), origId: String(r[4] || ''), sender: String(r[5] || ''),
     ai: String(r[6] || AI.WAIT), aiCount: r[7] === '' ? null : Number(r[7]), aiNote: String(r[8] || ''), admin: String(r[9] || ''),
+    kind: String(r[11] || ''), slot: r[12] === '' ? '' : Number(r[12]),
   }));
 }
 
