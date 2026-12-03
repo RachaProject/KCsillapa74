@@ -161,6 +161,16 @@ function publicData_() {
 function photoData_(photoId, size) {
   const p = readPhotos_().find(x => x.photoId === photoId);
   if (!p) throw new Error('ไม่พบรูป');
+  if (size === 'thumb') {   // รูปย่อสำหรับแสดงในหน้าเว็บ (เก็บแคช 6 ชม.)
+    const cache = CacheService.getScriptCache(), key = 'th_' + photoId;
+    const hit = cache.get(key); if (hit) return JSON.parse(hit);
+    let tb = null; try { tb = DriveApp.getFileById(p.fileId).getThumbnail(); } catch (e) { }
+    if (tb && tb.getBytes().length > 500) {
+      const out = { mime: tb.getContentType() || 'image/png', b64: Utilities.base64Encode(tb.getBytes()) };
+      try { cache.put(key, JSON.stringify(out), 21600); } catch (e) { }
+      return out;
+    }
+  }
   const id = (size === 'orig' && p.origId) ? p.origId : p.fileId;
   const blob = DriveApp.getFileById(id).getBlob();
   return { mime: blob.getContentType(), b64: Utilities.base64Encode(blob.getBytes()) };
@@ -201,6 +211,7 @@ function upload_(b) {
       readPhotos_().forEach(p => {
         if (p.itemId === item.id && p.kind === KIND.TRAIN && p.slot === slot) {
           const r = findPhotoRow_(sh, p.photoId); if (r) sh.getRange(r, 12).setValue(KIND.OLD);
+          try { DriveApp.getFileById(p.fileId).setTrashed(true); } catch (e) { }   // ย้ายรูปเก่าไปถังขยะ (กู้คืนได้ 30 วัน)
         }
       });
     }

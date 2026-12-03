@@ -114,3 +114,11 @@ body.is-admin .slotadm{display:flex}
 .seg{display:grid;grid-template-columns:1fr 1fr;background:#e8eeea;border-radius:12px;padding:4px;margin:6px 0 10px}
 .seg button{border:0;background:transparent;padding:10px;border-radius:9px;font:inherit;font-weight:700;color:#4a5a51;cursor:pointer}
 .seg button.on{background:#fff;color:#0b6b2e;box-shadow:0 1px 3px rgba(0,0,0,.12)}
+.slot{position:relative;overflow:hidden}
+.slotimg{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:0;transition:opacity .3s}
+.slotimg.on{opacity:1}
+.slotimg.on~b,.slotimg.on~span,.slotimg.on~small{position:relative;z-index:1;color:#fff!important;text-shadow:0 1px 3px rgba(0,0,0,.8)}
+.slot.done:has(.slotimg.on)::after{content:'';position:absolute;inset:0;z-index:1;background:linear-gradient(transparent 35%,rgba(0,0,0,.55))}
+.slot.done:has(.slotimg.on) b,.slot.done:has(.slotimg.on) span,.slot.done:has(.slotimg.on) small{z-index:2;position:relative}
+.thumb{width:84px;height:63px;object-fit:cover;border-radius:8px;background:#e7efe9;float:left;margin-right:10px;cursor:zoom-in}
+.ph:after{content:'';display:block;clear:both}

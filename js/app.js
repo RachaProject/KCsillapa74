@@ -143,7 +143,7 @@
       <div class="card">
         <h3>รูปหมู่ที่ส่งแล้ว</h3>
         ${mine.map(m => `<div class="ph"><span>⏳ รอส่งจากเครื่องนี้</span><small>${esc(m.error || 'กำลังส่ง…')}</small></div>`).join('')}
-        ${ps.map(p => `<div class="ph">
+        ${ps.map(p => `<div class="ph"><img class="thumb" data-thumb="${esc(p.id)}" alt="">
             <span>${new Date(p.time).toLocaleString('th-TH', { dateStyle: 'short', timeStyle: 'short' })}${p.sender ? ' · ' + esc(p.sender) : ''}</span>
             ${aiLine(p)}
             <span class="adminonly"><button class="sm" data-view="${esc(p.id)}">ดูรูป</button>
@@ -170,13 +170,26 @@
       startSend(() => API.enqueue(f, it.id, sender, { kind: 'train', slot }), { train: true, label: 'รูปฝึกซ้อม รูปที่ ' + slot });
     });
     bindAdminPhotoButtons();
+    loadThumbs();
+  }
+  /* รูปย่อของรูปที่ส่งแล้ว (โหลดทีหลัง เก็บไว้ในหน่วยความจำ) */
+  const thumbCache = {};
+  function loadThumbs() {
+    document.querySelectorAll('[data-thumb]').forEach(async img => {
+      const id = img.dataset.thumb;
+      try {
+        thumbCache[id] = thumbCache[id] || API.get({ a: 'photo', id, size: 'thumb' }).then(d => 'data:' + d.mime + ';base64,' + d.b64);
+        img.src = await thumbCache[id]; img.classList.add('on');
+        if (img.classList.contains('thumb')) img.onclick = e => { e.preventDefault(); e.stopPropagation(); openModal(`<img src="${img.src}" style="width:100%;border-radius:12px">`); };
+      } catch (e) { delete thumbCache[id]; }
+    });
   }
   function trainBox(it) {
     const t = trainOf(it), n = trainN(it), late = afterDue();
     const slot = s => {
       const p = t[s];
       const inner = t.pend[s] ? `<b>⏳</b><span>รูปที่ ${s}</span><small>รอส่งจากเครื่องนี้</small>`
-        : p ? `<b>✓</b><span>รูปที่ ${s}</span><small>ส่งแล้ว ${new Date(p.time).toLocaleDateString('th-TH', { day: 'numeric', month: 'short' })} · กดเพื่อเปลี่ยน</small>`
+        : p ? `<img class="slotimg" data-thumb="${esc(p.id)}" alt=""><b>✓</b><span>รูปที่ ${s}</span><small>ส่งแล้ว ${new Date(p.time).toLocaleDateString('th-TH', { day: 'numeric', month: 'short' })} · กดเพื่อเปลี่ยน</small>`
         : t.redo[s] ? `<b>📷</b><span>รูปที่ ${s}</span><small class="warnt">แอดมินขอให้ส่งใหม่</small>`
         : `<b>📷</b><span>รูปที่ ${s}</span><small>กดเพื่อถ่าย / เลือกรูป</small>`;
       return `<div><label class="slot ${p ? 'done' : ''}">${inner}<input type="file" accept="image/*" data-slot="${s}"></label>
