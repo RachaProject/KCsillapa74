@@ -516,13 +516,16 @@
       <p class="muted">${afterDue() ? 'เลยกำหนดส่งรูปฝึกซ้อม (8 ธ.ค.69) แล้ว' : `กำหนดส่งรูปฝึกซ้อม <b>8 ธ.ค.69</b> (${leftTxt()})`}</p>
       <div class="progress"><i style="width:${pct}%"></i><span>ครบ 2 รูปแล้ว ${g[2].length} / ${its.length} รายการ (${pct}%)</span></div>
       <div class="stats">${stat('ยังไม่ส่ง', g[0].length)}${stat('ส่ง 1 รูป', g[1].length)}${stat('ครบ 2 รูป', g[2].length)}</div>
+      <div class="card adminonly"><h3>📋 ตามรูปซ้อมใน LINE</h3>
+        <p class="muted">คัดลอกรายการที่ยังส่งไม่ครบ ${g[0].length + g[1].length} รายการ แยกตามกลุ่มสาระ พร้อมชื่อครูและลิงก์ส่งรูป</p>
+        <button class="primary" id="copyTrain">คัดลอกข้อความลง LINE</button><span id="pmsg" class="muted"></span>
+      </div>
       <div class="card adminonly"><h3>📄 PDF รายงานการฝึกซ้อม (เสนอฝ่ายบริหาร)</h3>
         <p class="muted">แยกไฟล์ตามกลุ่มสาระ · หน้าแรกเป็นหน้าสรุป · รายการละ 1 หน้า</p>
         ${subjects().map(sub => { const a = its.filter(i => i.subject === sub); const d = a.filter(i => trainN(i) === 2).length;
           return `<div class="prow"><span class="grow"><b>${esc(sub)}</b><small>${a.length} รายการ · ครบ ${d}</small></span><button class="sm" data-pdf="${esc(sub)}">PDF</button></div>`; }).join('')}
         <div class="btnrow"><button class="sm" id="pdfAll">📦 ทุกกลุ่มสาระ (ZIP)</button></div>
         <div id="pdfMsg" class="muted"></div>
-        <button class="sm" id="copyTrain">คัดลอกรายการที่ยังส่งไม่ครบ (วางใน LINE)</button><span id="pmsg" class="muted"></span>
       </div>
       ${sec('ยังไม่ส่ง', g[0])}${sec('ส่งแล้ว 1 รูป', g[1])}${sec('✓ ครบ 2 รูป', g[2])}`;
     bindMode();
