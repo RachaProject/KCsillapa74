@@ -421,7 +421,7 @@
     const p = bestPhoto(it);
     const img = p ? await photoImage(p, size > 1200 ? 'orig' : 'web') : null;
     const c = document.createElement('canvas'); c.width = c.height = size;
-    await R.congrats(c, it, img, D.config);
+    await R.congrats(c, Object.assign({}, it, { photoBox: p && p.box }), img, D.config);
     return { blob: await R.canvasBlob(c), noPhoto: !p };
   }
   async function dlPoster(it, size, btn) {

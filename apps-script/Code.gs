@@ -31,7 +31,7 @@ const CFG = {
 const ITEM_COLS = ['รหัส', 'ลำดับที่', 'รายการแข่งขัน', 'กลุ่มสาระ', 'วันแข่ง', 'สถานที่',
   'นักเรียน (บรรทัดละคน)', 'ครู (บรรทัดละคน)', 'ผล', 'อันดับ', 'คะแนน', 'ตัวแทน', 'หมายเหตุ'];
 const PHOTO_COLS = ['เวลา', 'photoId', 'รหัสรายการ', 'fileId (ภาพเว็บ)', 'fileId (ต้นฉบับ)', 'ผู้ส่ง',
-  'AI สถานะ', 'AI นับนักเรียน', 'AI หมายเหตุ', 'แอดมิน', 'AI ลองแล้ว', 'ประเภท', 'ช่อง'];
+  'AI สถานะ', 'AI นับนักเรียน', 'AI หมายเหตุ', 'แอดมิน', 'AI ลองแล้ว', 'ประเภท', 'ช่อง', 'AI กรอบคน'];
 const AI = { WAIT: 'รอตรวจ', PASS: 'ผ่าน', WARN: 'เตือน', FAIL: 'ตรวจไม่ได้', SKIP: 'ไม่ตรวจ' };
 const KIND = { TRAIN: 'ฝึกซ้อม', OLD: 'ฝึกซ้อม (แทนแล้ว)' };
 
@@ -148,6 +148,7 @@ function publicData_() {
     (photos[p.itemId] = photos[p.itemId] || []).push({
       id: p.photoId, time: p.time, hasOrig: !!p.origId, sender: p.sender,
       ai: p.ai, aiCount: p.aiCount, aiNote: p.aiNote, admin: p.admin,
+      box: /^\d/.test(p.box) ? p.box : '',
     });
   });
   const pending = all.filter(p => p.ai === AI.WAIT).length;
@@ -206,7 +207,7 @@ function upload_(b) {
   const lock = LockService.getScriptLock(); lock.waitLock(20000);
   try {
     const sh = photosSheet_();
-    if (sh.getRange(1, 12).getValue() !== 'ประเภท') sh.getRange(1, 1, 1, PHOTO_COLS.length).setValues([PHOTO_COLS]);
+    ensurePhotoHeader_(sh);
     if (train) {   // รูปใหม่แทนรูปเดิมในช่องเดียวกัน
       readPhotos_().forEach(p => {
         if (p.itemId === item.id && p.kind === KIND.TRAIN && p.slot === slot) {
@@ -427,6 +428,18 @@ function processAiQueue() {
         continue;
       }
       sh.getRange(row, 7, 1, 3).setValues([[res.status, res.count, res.note]]);
+      if (res.box) { ensurePhotoHeader_(sh); sh.getRange(row, 14).setValue(res.box); }
+    }
+    // ย้อนหลัง: รูปหมู่ที่ตรวจแล้วแต่ยังไม่มีกรอบคน (ตรวจก่อนอัปเดต) หาเฉพาะกรอบ รอบละไม่เกิน 4 รูป
+    const quota = false;
+    const old = readPhotos_().filter(p => !p.kind && (p.ai === AI.PASS || p.ai === AI.WARN) && !p.box && p.admin !== 'ให้ส่งใหม่').slice(0, 4);
+    for (const p of old) {
+      if (quota || Date.now() - started > 240000) break;
+      const row = findPhotoRow_(sh, p.photoId); if (!row) continue;
+      const r = findBox_(p);
+      if (r.quota) break;
+      ensurePhotoHeader_(sh);
+      sh.getRange(row, 14).setValue(r.box || '-');   // '-' = หาไม่ได้ ไม่ลองซ้ำ (ใช้การตัดอัตโนมัติแทน)
     }
   } finally { lock.releaseLock(); }
 }
@@ -442,7 +455,9 @@ function checkPhoto_(p, item) {
     'งานของคุณ: นับจำนวน "นักเรียน" ในรูป (เด็กหรือวัยรุ่น ส่วนใหญ่ใส่ชุดนักเรียน ชุดพละ หรือชุดการแสดง) แยกจาก "ผู้ใหญ่" (ครู ผู้ปกครอง กรรมการ มักใส่ชุดข้าราชการหรือชุดสุภาพ)\n' +
     'นับเฉพาะคนที่เห็นหน้าชัดพอจะนับได้ ไม่นับคนที่อยู่ไกลเป็นฉากหลัง\n' +
     'ตอบเป็น JSON เท่านั้น: {"students": จำนวนนักเรียน, "adults": จำนวนผู้ใหญ่, "clear": รูปชัดไม่เบลอไม่มืดเกินไป true/false, ' +
-    '"group_photo": เป็นรูปหมู่ของคนจริง (ไม่ใช่ภาพหน้าจอ เอกสาร หรือรูปที่ไม่มีคน) true/false, "note": คำอธิบายสั้นภาษาไทยไม่เกิน 1 ประโยค}';
+    '"group_photo": เป็นรูปหมู่ของคนจริง (ไม่ใช่ภาพหน้าจอ เอกสาร หรือรูปที่ไม่มีคน) true/false, ' +
+    '"box": [ymin, xmin, ymax, xmax] กรอบที่ครอบคนทุกคนที่ถ่ายรูปหมู่ด้วยกัน (นักเรียนและครู) ตั้งแต่บนศีรษะถึงปลายเท้าหรือขอบล่างของตัวที่เห็น ค่าพิกัด 0-1000 ของความสูงและความกว้างรูป, ' +
+    '"note": คำอธิบายสั้นภาษาไทยไม่เกิน 1 ประโยค}';
   const img = DriveApp.getFileById(p.fileId).getBlob();
   const body = {
     contents: [{ parts: [{ text: prompt }, { inline_data: { mime_type: 'image/jpeg', data: Utilities.base64Encode(img.getBytes()) } }] }],
@@ -469,6 +484,7 @@ function checkPhoto_(p, item) {
       if (!j.clear) problems.push('รูปไม่ชัด');
       if (n < need) problems.push('พบนักเรียน ' + n + ' คน ต้องมีอย่างน้อย ' + need + ' จาก ' + expected + ' คน');
       return {
+        box: boxStr_(j.box),
         status: problems.length ? AI.WARN : AI.PASS, count: n,
         note: problems.length ? problems.join(' / ') + (j.note ? ' — ' + j.note : '') : ((n >= expected ? 'นักเรียนครบ ' + n + ' คน' : 'พบนักเรียน ' + n + ' จาก ' + expected + ' คน (ผ่านเกณฑ์ ' + need + ' คน)') + (j.note ? ' — ' + j.note : '')),
       };
@@ -516,6 +532,11 @@ function readItems_() {
   }));
 }
 
+function ensurePhotoHeader_(sh) {
+  if (sh.getRange(1, PHOTO_COLS.length).getValue() !== PHOTO_COLS[PHOTO_COLS.length - 1]) sh.getRange(1, 1, 1, PHOTO_COLS.length).setValues([PHOTO_COLS]);
+}
+const boxStr_ = b => (Array.isArray(b) && b.length === 4 && b.every(v => isFinite(v))) ? b.map(v => Math.max(0, Math.min(1000, Math.round(Number(v))))).join(',') : '';
+
 function readPhotos_() {
   const sh = photosSheet_();
   if (sh.getLastRow() < 2) return [];
@@ -523,7 +544,7 @@ function readPhotos_() {
     time: r[0] instanceof Date ? r[0].getTime() : 0, photoId: String(r[1]), itemId: String(r[2]),
     fileId: String(r[3]), origId: String(r[4] || ''), sender: String(r[5] || ''),
     ai: String(r[6] || AI.WAIT), aiCount: r[7] === '' ? null : Number(r[7]), aiNote: String(r[8] || ''), admin: String(r[9] || ''),
-    kind: String(r[11] || ''), slot: r[12] === '' ? '' : Number(r[12]),
+    kind: String(r[11] || ''), slot: r[12] === '' ? '' : Number(r[12]), box: String(r[13] || ''),
   }));
 }
 
@@ -612,6 +633,31 @@ function fixDates() {
   r.setNumberFormat('@'); r.setValues(v);
 }
 
+/** หาเฉพาะกรอบคนในรูป (สำหรับรูปที่ตรวจไปก่อนมีฟีเจอร์นี้) */
+function findBox_(p) {
+  const prompt = 'นี่คือรูปหมู่หลังการแข่งขันของนักเรียนไทย ตอบเป็น JSON เท่านั้น: {"box": [ymin, xmin, ymax, xmax]} ' +
+    'กรอบที่ครอบคนทุกคนที่ถ่ายรูปหมู่ด้วยกัน (นักเรียนและครู) ตั้งแต่บนศีรษะถึงปลายเท้าหรือขอบล่างของตัวที่เห็น ค่าพิกัด 0-1000 ของความสูงและความกว้างรูป ถ้าไม่มีคนให้ตอบ {"box": null}';
+  const img = DriveApp.getFileById(p.fileId).getBlob();
+  const body = {
+    contents: [{ parts: [{ text: prompt }, { inline_data: { mime_type: 'image/jpeg', data: Utilities.base64Encode(img.getBytes()) } }] }],
+    generationConfig: { responseMimeType: 'application/json', temperature: 0, maxOutputTokens: 100 },
+  };
+  let quota = false;
+  for (const model of models_()) {
+    const r = UrlFetchApp.fetch('https://generativelanguage.googleapis.com/v1beta/models/' + model + ':generateContent', {
+      method: 'post', contentType: 'application/json', payload: JSON.stringify(body),
+      headers: { 'x-goog-api-key': key_() }, muteHttpExceptions: true,
+    });
+    const code = r.getResponseCode();
+    if (code === 429 || code === 503) { quota = true; continue; }
+    if (code !== 200) continue;
+    try {
+      const txt = JSON.parse(r.getContentText()).candidates[0].content.parts.map(x => x.text || '').join('');
+      return { box: boxStr_(JSON.parse(txt.replace(/^```json|```$/g, '').trim()).box) };
+    } catch (e) { return { box: '' }; }
+  }
+  return quota ? { quota: true } : { box: '' };
+}
 function aiStatus_(s) {
   PropertiesService.getScriptProperties().setProperty('AI_LAST', Utilities.formatDate(new Date(), CFG.TZ, 'HH:mm') + ' ' + String(s).slice(0, 220));
 }

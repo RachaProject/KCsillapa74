@@ -46,10 +46,27 @@ const R = (() => {
     ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r);
     ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
   }
-  function drawCover(ctx, img, x, y, w, h) {
-    const s = Math.max(w / img.width, h / img.height);
-    const sw = w / s, sh = h / s;
-    ctx.drawImage(img, (img.width - sw) / 2, Math.max(0, (img.height - sh) * 0.35), sw, sh, x, y, w, h);
+  /** ตัดรูปให้เต็มกรอบ: ถ้ามีกรอบคนจาก AI ("ymin,xmin,ymax,xmax" 0-1000) จะจัดกลุ่มคนให้อยู่กลางช่อง
+   *  ถ้าไม่มี ตัดค่อนลงล่าง (รูปหมู่ คนมักอยู่ครึ่งล่าง) */
+  function drawCover(ctx, img, x, y, w, h, box) {
+    const A = w / h, IW = img.width, IH = img.height;
+    const b = String(box || '').split(',').map(Number);
+    let sx, sy, sw, sh;
+    if (b.length === 4 && b.every(v => isFinite(v)) && b[2] > b[0] && b[3] > b[1]) {
+      let y0 = b[0] / 1000 * IH, x0 = b[1] / 1000 * IW, y1 = b[2] / 1000 * IH, x1 = b[3] / 1000 * IW;
+      const bh = y1 - y0, bw = x1 - x0;
+      y0 -= bh * 0.10; y1 += bh * 0.04; x0 -= bw * 0.05; x1 += bw * 0.05;   // เว้นเหนือหัวมากกว่า
+      sw = Math.max(x1 - x0, (y1 - y0) * A); sh = sw / A;
+      if (sw > IW) { sw = IW; sh = sw / A; }
+      if (sh > IH) { sh = IH; sw = sh * A; }
+      sx = (x0 + x1) / 2 - sw / 2;
+      sy = sh >= y1 - y0 ? (y0 + y1) / 2 - sh / 2 : y0;   // กลุ่มสูงเกินช่อง: เก็บหัวไว้ก่อน
+      sx = Math.max(0, Math.min(IW - sw, sx)); sy = Math.max(0, Math.min(IH - sh, sy));
+    } else {
+      const s = Math.max(w / IW, h / IH); sw = w / s; sh = h / s;
+      sx = (IW - sw) / 2; sy = Math.max(0, (IH - sh) * 0.62);
+    }
+    ctx.drawImage(img, sx, sy, sw, sh, x, y, w, h);
   }
   function joinThai(a) { return a.length <= 1 ? (a[0] || '') : a.slice(0, -1).join(' ') + ' และ' + a[a.length - 1]; }
 
@@ -140,7 +157,7 @@ const R = (() => {
     ctx.restore();
     if (photo) {
       ctx.save(); rrect(ctx, u(px), u(py), u(pw), u(ph), u(pr)); ctx.clip();
-      drawCover(ctx, photo, u(px), u(py), u(pw), u(ph)); ctx.restore();
+      drawCover(ctx, photo, u(px), u(py), u(pw), u(ph), it.photoBox); ctx.restore();
     }
     rrect(ctx, u(px), u(py), u(pw), u(ph), u(pr));
     ctx.lineWidth = u(6); ctx.strokeStyle = '#ffe699'; ctx.stroke();
