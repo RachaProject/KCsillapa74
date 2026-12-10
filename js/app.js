@@ -419,7 +419,10 @@
   const fname = (it, tag) => `${String(it.no).padStart(3, '0')}_${it.name.replace(/[\\/:*?"<>|]+/g, '').slice(0, 60)}_${tag}.png`;
   async function posterBlob(it, size) {
     const p = bestPhoto(it);
-    const img = p ? await photoImage(p, size > 1200 ? 'orig' : 'web') : null;
+    // รูปถ่ายไกล (กลุ่มคนกว้างไม่ถึงครึ่งรูป) ใช้ไฟล์ต้นฉบับ ซูมแล้วยังคม
+    const bx = p && p.box ? p.box.split(',').map(Number) : null;
+    const far = bx && bx.length === 4 && (bx[3] - bx[1]) < 500 && p.hasOrig;
+    const img = p ? await photoImage(p, size > 1200 || far ? 'orig' : 'web') : null;
     const c = document.createElement('canvas'); c.width = c.height = size;
     await R.congrats(c, Object.assign({}, it, { photoBox: p && p.box }), img, D.config);
     return { blob: await R.canvasBlob(c), noPhoto: !p };

@@ -56,7 +56,7 @@ const R = (() => {
       let y0 = b[0] / 1000 * IH, x0 = b[1] / 1000 * IW, y1 = b[2] / 1000 * IH, x1 = b[3] / 1000 * IW;
       const bh = y1 - y0, bw = x1 - x0;
       y0 -= bh * 0.10; y1 += bh * 0.04; x0 -= bw * 0.05; x1 += bw * 0.05;   // เว้นเหนือหัวมากกว่า
-      sw = Math.max(x1 - x0, (y1 - y0) * A); sh = sw / A;
+      sw = Math.max(x1 - x0, (y1 - y0) * A, IW * 0.3); sh = sw / A;   // ซูมได้สูงสุดราว 3 เท่า กันภาพแตก
       if (sw > IW) { sw = IW; sh = sw / A; }
       if (sh > IH) { sh = IH; sw = sh * A; }
       sx = (x0 + x1) / 2 - sw / 2;
