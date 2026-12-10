@@ -134,7 +134,7 @@
       ${afterDue() ? '' : trainBox(it)}
       <div class="card box-group">
         <div class="boxhead"><h3>🏅 รูปหมู่วันแข่ง</h3>${photoState(it) === 'none' ? '<span class="chip gray">ยังไม่ส่ง</span>' : chip(photoState(it))}</div>
-        <p class="muted">ส่งวันแข่ง 9–11 ธ.ค. · 1 รูป · AI ตรวจจำนวนนักเรียน · ใช้ทำภาพแสดงความยินดี</p>
+        <p class="muted">ถ่ายวันแข่ง หรือถ่ายภายหลังที่โรงเรียนก็ได้ · 1 รูป · AI ตรวจจำนวนนักเรียน · ใช้ทำภาพแสดงความยินดี</p>
         <p class="muted">ถ่ายให้เห็น${needOf(it.students.length) === it.students.length ? `<b>นักเรียนครบ ${it.students.length} คน</b>` : `<b>นักเรียนอย่างน้อย ${needOf(it.students.length)} จาก ${it.students.length} คน</b>`} หน้าชัด ไม่ย้อนแสง (มีครูอยู่ในรูปได้)</p>
         <label class="pick">📷 ถ่ายรูป / เลือกรูป<input type="file" id="file" accept="image/*"></label>
         <div id="prev"></div>
@@ -465,6 +465,9 @@
     return `<div class="seg"><button data-pmode="train" class="${m === 'train' ? 'on' : ''}">🏃 รูปฝึกซ้อม</button><button data-pmode="group" class="${m === 'group' ? 'on' : ''}">🏅 รูปหมู่วันแข่ง</button></div>`;
   };
   const bindMode = () => document.querySelectorAll('[data-pmode]').forEach(b => b.onclick = () => { state.pMode = b.dataset.pmode; render(); });
+  // ได้เหรียญ (ทอง/เงิน/ทองแดง) แต่ยังไม่มีรูปหมู่ที่ใช้ได้
+  const awardMissing = its => its.filter(i => ['ทอง', 'เงิน', 'ทองแดง'].includes(i.result) && ['none', 'redo'].includes(photoState(i)))
+    .sort((a, b) => ['ทอง', 'เงิน', 'ทองแดง'].indexOf(a.result) - ['ทอง', 'เงิน', 'ทองแดง'].indexOf(b.result) || a.no - b.no);
   function pageProgress() {
     if ((state.pMode || (afterDue() ? 'group' : 'train')) === 'train') return pageTrain();
     const its = D.items.filter(i => state.pDay === 'all' || i.date === state.pDay);
@@ -484,12 +487,25 @@
       <div class="stats">${stat('ยังไม่ส่ง', g.none.length + g.redo.length)}${stat('รอ AI ตรวจ', g.wait.length)}${stat('AI เตือน', g.warn.length)}${stat('ผ่าน', g.pass.length)}</div>
       ${D.aiPending ? `<p class="muted">รูปในคิวรอ AI ตรวจทั้งหมด ${D.aiPending} รูป (ตรวจทุก 5 นาที ถ้าโควตา AI หมดจะตรวจต่อเองเมื่อโควตากลับมา)</p>` : ''}
       ${D.config.aiReady ? '' : '<p class="muted">ยังไม่ได้ตั้งค่า AI ตรวจรูป — รูปจะรอให้แอดมินตรวจเอง</p>'}
+      ${(() => { const aw = awardMissing(its); return `<div class="card adminonly"><h3>🏅 ทวงรูปรายการที่ได้รางวัล</h3>
+        <p class="muted">ได้เหรียญแล้วแต่ยังไม่มีรูปหมู่ <b>${aw.length}</b> รายการ — ใช้รูปนี้ทำภาพแสดงความยินดี ถ่ายภายหลังได้</p>
+        ${aw.length ? `<button class="primary" id="copyAward">คัดลอกข้อความทวงรูป (วางใน LINE)</button><span id="amsg" class="muted"></span>` : '<p class="msg ok">✓ รายการที่ได้รางวัลมีรูปครบแล้ว</p>'}</div>`; })()}
       <div class="adminonly btnrow"><button class="sm" id="copyMissing">คัดลอกรายการที่ยังไม่ส่ง (วางใน LINE)</button>
         <button class="sm" id="aiNow">สั่ง AI ตรวจตอนนี้</button><span id="pmsg" class="muted"></span></div>
       ${sec('❗ ให้ส่งใหม่', g.redo)}${sec('ยังไม่ส่ง', g.none)}${sec('⚠ AI เตือน', g.warn, lastNote)}${sec('⏳ รอ AI ตรวจ', g.wait)}${sec('⏳ รอส่งจากเครื่องนี้', g.queue)}${sec('✓ ผ่าน', g.pass)}`;
     bindChips('pDay'); bindMode();
     document.querySelectorAll('[data-open]').forEach(r => r.onclick = () => { state.page = 'send'; state.item = r.dataset.open; render(); window.scrollTo(0, 0); });
     if (admin) {
+      if ($('#copyAward')) $('#copyAward').onclick = async () => {
+        const aw = awardMissing(its);
+        const ic = { 'ทอง': '🥇', 'เงิน': '🥈', 'ทองแดง': '🥉' };
+        const txt = `🏅 ขอรูปหมู่สำหรับทำภาพแสดงความยินดี ${aw.length} รายการ${state.pDay === 'all' ? '' : ' (แข่ง ' + state.pDay + ')'}\n` +
+          `รายการเหล่านี้ได้รางวัลแล้ว แต่ยังไม่มีรูปหมู่ ถ่ายภายหลังที่โรงเรียนได้ (นักเรียนพร้อมครู ถ้ามีเหรียญหรือเกียรติบัตรถือมาด้วยยิ่งดี)\n\n` +
+          aw.map(i => `${ic[i.result]} ${i.no} ${i.name} — ${i.teachers.join(', ')}${photoState(i) === 'redo' ? ' (ขอรูปใหม่)' : ''}`).join('\n') +
+          `\n\nส่งรูปที่ ${location.href.split('#')[0]}\n→ เลือกรายการ → กล่องสีเขียว "รูปหมู่วันแข่ง"`;
+        try { await navigator.clipboard.writeText(txt); $('#amsg').textContent = ' ✓ คัดลอกแล้ว'; }
+        catch (e) { openModal(`<textarea style="width:100%;height:50vh">${esc(txt)}</textarea>`); }
+      };
       $('#copyMissing').onclick = async () => {
         const miss = g.none.concat(g.redo);
         const txt = `📷 รายการที่ยังไม่ส่งรูปรายงาน${state.pDay === 'all' ? '' : ' (' + state.pDay + ')'} ${miss.length} รายการ\n` +
