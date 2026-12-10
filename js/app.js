@@ -88,8 +88,9 @@
     document.body.classList.toggle('is-admin', !!admin);
     ({ send: state.item ? pageItem : pageSend, results: pageResults, progress: pageProgress })[state.page]();
   }
-  const dayChips = (key) => `<div class="chips">${['all', ...days()].map(d => `<button class="${state[key] === d ? 'on' : ''}" data-${key}="${esc(d)}">${d === 'all' ? 'ทุกวัน' : esc(d)}</button>`).join('')}</div>`;
-  function bindChips(key) { document.querySelectorAll(`[data-${key}]`).forEach(b => b.onclick = () => { state[key] = b.dataset[key]; render(); }); }
+  // ใช้ data-chip / data-val (ตัวพิมพ์เล็ก) เพราะ data-pDay ถูกแปลงเป็น data-pday ทำให้อ่านค่าไม่ได้
+  const dayChips = (key) => `<div class="chips">${['all', ...days()].map(d => `<button class="${state[key] === d ? 'on' : ''}" data-chip="${key}" data-val="${esc(d)}">${d === 'all' ? 'ทุกวัน' : esc(d)}</button>`).join('')}</div>`;
+  function bindChips(key) { document.querySelectorAll(`[data-chip="${key}"]`).forEach(b => b.onclick = () => { state[key] = b.dataset.val; render(); }); }
 
   /* ---------- ส่งรูป: เลือกรายการ ---------- */
   function pageSend() {

@@ -23,7 +23,7 @@ const CFG = {
   // รูปผ่านเมื่อเห็นนักเรียน: ทีม 1-3 คน ต้องครบ / ทีม 4 คนขึ้นไป อย่างน้อย 70%
   SMALL_TEAM: 3, MIN_RATIO: 0.7,
   // หน้าประกาศผลของเขต (สรุปเหรียญรางวัลของโรงเรียน)
-  RESULTS_URL: 'https://mskyt.ssk.in.th/sm74/p_list.php?scid=153',
+  RESULTS_URL: 'https://mskyt.ssk.in.th/sm74/yt/p_list.php?scid=153',
   // กำหนดส่งรูปฝึกซ้อม (สิ้นวัน)
   TRAIN_DUE: '2026-12-08T23:59:59+07:00',
 };
