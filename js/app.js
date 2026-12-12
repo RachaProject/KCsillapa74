@@ -380,7 +380,7 @@
   }
   function syncInfo() {
     try { const x = JSON.parse(D.config.syncLast || '{}'); if (!x.t) return '';
-      return `<br>ดึงอัตโนมัติล่าสุด ${new Date(x.t).toLocaleString('th-TH', { dateStyle: 'short', timeStyle: 'short' })} · บนเว็บ ${x.web} รายการ · เติมใหม่ ${x.added}${x.unmatched ? ' · จับคู่ไม่ได้ ' + x.unmatched : ''}`;
+      return `<br>ดึงอัตโนมัติล่าสุด ${new Date(x.t).toLocaleString('th-TH', { dateStyle: 'short', timeStyle: 'short' })} · บนเว็บ ${x.web} รายการ · เพิ่ม/แก้ ${x.added}${x.unmatched ? ' · จับคู่ไม่ได้ ' + x.unmatched : ''}`;
     } catch (e) { return ''; }
   }
   async function importPreview(text) {
@@ -389,7 +389,7 @@
     try { r = await API.post({ a: 'importPreview', pw: admin, text }, 120000); }
     catch (e) { m.className = 'msg err'; m.textContent = e.message + (text ? '' : ' — ลองคัดลอกตารางมาวางเองด้านล่าง'); return; }
     m.textContent = '';
-    const same = x => x.cur.result === x.result && String(x.cur.score || '') === String(x.score || '') && (!x.rank || String(x.cur.rank) === x.rank);
+    const same = x => x.cur.result === x.result && String(x.cur.score || '') === String(x.score || '') && (x.first ? String(x.cur.rank) === '1' : String(x.cur.rank) !== '1');
     const rows = r.matches.map((x, k) => `<tr class="${same(x) ? 'same' : x.cur.result ? 'chg' : ''}">
         <td><input type="checkbox" data-k="${k}" ${same(x) ? '' : 'checked'}></td>
         <td><b>${esc(x.no)}</b> ${esc(x.name)}${x.webName !== x.name ? `<br><small class="muted">เว็บ: ${esc(x.webName)}</small>` : ''}</td>
@@ -404,7 +404,7 @@
       ${notOnWeb.length ? `<details><summary>ยังไม่พบในประกาศ ${notOnWeb.length} รายการ</summary><ul>${notOnWeb.map(i => `<li>${esc(i.no)} ${esc(i.name)}${i.result ? ' (' + esc(R.resultLabel(i)) + ')' : ''}</li>`).join('')}</ul></details>` : ''}
       <button class="primary" id="impGo">บันทึกรายการที่เลือก</button><div id="impGoMsg" class="msg"></div>`);
     $('#impGo').onclick = async () => {
-      const list = [...document.querySelectorAll('.imp [data-k]:checked')].map(c => r.matches[+c.dataset.k]).map(x => ({ itemId: x.itemId, result: x.result, rank: x.rank, score: x.score }));
+      const list = [...document.querySelectorAll('.imp [data-k]:checked')].map(c => r.matches[+c.dataset.k]).map(x => ({ itemId: x.itemId, result: x.result, rank: x.rank, first: x.first, score: x.score }));
       if (!list.length) return ($('#impGoMsg').textContent = 'ยังไม่ได้เลือกรายการ');
       $('#impGo').disabled = true; $('#impGoMsg').innerHTML = '<span class="spin"></span> กำลังบันทึก…';
       try {

@@ -325,7 +325,7 @@ function matchResults_(res, items) {
     });
     if (best) {
       used[best.id] = 1;
-      matches.push({ itemId: best.id, no: best.no, name: best.name, webName: r.name, result: r.medal, rank: r.first ? '1' : '', score: r.score,
+      matches.push({ itemId: best.id, no: best.no, name: best.name, webName: r.name, result: r.medal, rank: r.first ? '1' : '', first: r.first, score: r.score,
         cur: { result: best.result, rank: best.rank, score: best.score } });
     } else unmatched.push(r.name + ' (' + r.medal + (r.score ? ' ' + r.score : '') + ')');
   });
@@ -353,6 +353,7 @@ function importApply_(b) {
     if (i === undefined || CFG.RESULTS.indexOf(x.result) < 0) return;
     vals[i][8] = x.result;
     if (x.rank) vals[i][9] = String(x.rank);
+    else if (x.first === false && String(vals[i][9]) === '1') vals[i][9] = '';   // เขตเอาชนะเลิศออก
     if (x.score) vals[i][10] = String(x.score);
     n++;
   });
@@ -360,15 +361,18 @@ function importApply_(b) {
   return { ok: true, saved: n };
 }
 
-/** ดึงอัตโนมัติ: เติมเฉพาะรายการที่ยังไม่มีผล ไม่ทับที่แอดมินกรอกไว้ */
+/** ดึงอัตโนมัติ: ให้ตรงกับเว็บเขต (เหรียญ คะแนน ชนะเลิศ) อันดับอื่นที่แอดมินกรอกเองไม่ถูกลบ */
 function syncResults() {
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(10000)) return;
   try {
     const res = parseResults_(fetchResultsHtml_());
-    const m = matchResults_(res, readItems_().filter(i => !i.result));
-    if (m.matches.length) importApply_({ list: m.matches });
-    PropertiesService.getScriptProperties().setProperty('SYNC_LAST', JSON.stringify({ t: new Date().toISOString(), web: res.length, added: m.matches.length, unmatched: m.unmatched.length }));
+    // เทียบทุกรายการ: เขตแก้ผลหรือเพิ่ม/เอา "ชนะเลิศ" ออกทีหลังได้ จึงอัปเดตเฉพาะรายการที่ต่างจากเว็บเขต
+    const m = matchResults_(res, readItems_());
+    const diff = m.matches.filter(x => x.cur.result !== x.result || (x.score && String(x.cur.score) !== String(x.score)) ||
+      (x.first && String(x.cur.rank) !== '1') || (!x.first && String(x.cur.rank) === '1'));
+    if (diff.length) importApply_({ list: diff });
+    PropertiesService.getScriptProperties().setProperty('SYNC_LAST', JSON.stringify({ t: new Date().toISOString(), web: res.length, added: diff.length, unmatched: m.unmatched.length }));
     Logger.log('ผลบนเว็บ %s รายการ เติมใหม่ %s จับคู่ไม่ได้ %s', res.length, m.matches.length, m.unmatched.length);
     if (m.unmatched.length) Logger.log('จับคู่ไม่ได้: ' + m.unmatched.join(' | '));
   } finally { lock.releaseLock(); }
@@ -376,13 +380,13 @@ function syncResults() {
 function syncResultsNow() {
   try { syncResults(); } catch (e) { return ui_('ดึงผลไม่สำเร็จ: ' + e.message); }
   const s = JSON.parse(PropertiesService.getScriptProperties().getProperty('SYNC_LAST') || '{}');
-  ui_('ผลบนเว็บเขต ' + (s.web || 0) + ' รายการ\nเติมผลใหม่ ' + (s.added || 0) + ' รายการ\nจับคู่ไม่ได้ ' + (s.unmatched || 0) + ' รายการ (ดูรายละเอียดในหน้าเว็บ ปุ่มดึงผล)');
+  ui_('ผลบนเว็บเขต ' + (s.web || 0) + ' รายการ\nเพิ่ม/แก้ผล ' + (s.added || 0) + ' รายการ\nจับคู่ไม่ได้ ' + (s.unmatched || 0) + ' รายการ (ดูรายละเอียดในหน้าเว็บ ปุ่มดึงผล)');
 }
 function startAutoSync() {
   stopAutoSync(true);
   ScriptApp.newTrigger('syncResults').timeBased().everyMinutes(30).create();
   try { syncResults(); } catch (e) { return ui_('เปิดดึงอัตโนมัติแล้ว แต่ดึงครั้งแรกไม่สำเร็จ: ' + e.message); }
-  ui_('เปิดดึงผลอัตโนมัติแล้ว (ทุก 30 นาที) เติมเฉพาะรายการที่ยังไม่มีผล');
+  ui_('เปิดดึงผลอัตโนมัติแล้ว (ทุก 30 นาที) ผลในระบบจะตรงกับเว็บเขตเสมอ');
 }
 function stopAutoSync(silent) {
   ScriptApp.getProjectTriggers().filter(t => t.getHandlerFunction() === 'syncResults').forEach(t => ScriptApp.deleteTrigger(t));
