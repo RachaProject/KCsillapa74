@@ -269,22 +269,32 @@ function parseResults_(src) {
     const strip = s => s.replace(/<[^>]*>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim();
     const html = src.replace(/<!--[\s\S]*?-->/g, '');
     (html.match(/<tr[\s\S]*?<\/tr>/gi) || []).forEach(tr => {
-      const cells = (tr.match(/<td[\s\S]*?<\/td>/gi) || []).map(strip);
+      const cells = (tr.match(/<t[dh][\s\S]*?<\/t[dh]>/gi) || []).map(strip);
       if (cells.length >= 6) rows.push(cells);
     });
   } else {
     rows = String(src).split(/\r?\n/).map(l => l.split('\t').map(c => c.replace(/\s+/g, ' ').trim())).filter(c => c.length >= 6);
   }
+  // หาตำแหน่งคอลัมน์จากหัวตาราง (เขตเคยเพิ่มคอลัมน์ "ที่" ด้านหน้า ทำให้คอลัมน์เลื่อน)
+  let col = { medal: 0, name: 1, subject: 2, student: 3, score: 5, note: 6 };
+  const head = rows.find(c => c.some(x => /^กิจกรรม/.test(x)) && c.some(x => /คะแนน/.test(x)));
+  if (head) {
+    const f = re => head.findIndex(x => re.test(x));
+    col = { medal: f(/เหรียญ|รางวัล/), name: f(/^กิจกรรม/), subject: f(/กลุ่มสาระ/), student: f(/ชื่อผู้เข้าแข่งขัน|ผู้เข้าแข่งขัน/), score: f(/คะแนน/), note: f(/หมายเหตุ/) };
+  } else if (rows.length && rows.filter(c => /^\d+$/.test(c[0])).length > rows.length / 2) {
+    col = { medal: 1, name: 2, subject: 3, student: 4, score: 6, note: 7 };   // วางข้อความที่มีเลขลำดับนำหน้า
+  }
+  const g = (c, k) => col[k] >= 0 ? String(c[col[k]] || '').trim() : '';
   const out = [];
   rows.forEach(c => {
-    if (c[1] === 'กิจกรรม (ช่วงชั้น)' || c[0] === 'เหรียญ') return;
-    const [medal, name, subject, student, , score, note] = c;
+    if (c === head || /^กิจกรรม/.test(g(c, 'name')) || g(c, 'medal') === 'เหรียญ') return;
+    const medal = g(c, 'medal'), name = g(c, 'name'), subject = g(c, 'subject'), student = g(c, 'student'), score = g(c, 'score'), note = g(c, 'note');
     if (name) out.push({ medal: medal, name: name, subject: subject, students: [], score: score || '', first: false });
     const cur = out[out.length - 1];
     if (!cur) return;
     if (student) cur.students.push(student);
     if (!cur.score && score) cur.score = score;
-    if (/ชนะเลิศ/.test(note || '') && !/รอง/.test(note || '')) cur.first = true;
+    if (/ชนะเลิศ/.test(note) && !/รอง/.test(note)) cur.first = true;
   });
   out.forEach(o => {
     if (CFG.RESULTS.indexOf(o.medal) < 0) {
