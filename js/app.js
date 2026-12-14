@@ -287,12 +287,14 @@
       <div class="adminonly btnrow">
         <button class="sm" id="dlSum">ดาวน์โหลดภาพสรุป (1920×1080)</button>
         <button class="sm" id="dlSumV">ไฟล์ไวนิลภาพสรุป (4000×2250)</button>
+        <button class="sm" id="dlDoc">รายงานสรุปผลเรียงตามรางวัล (Word)</button>
       </div>
       <div class="stats">
-        ${stat('เข้าร่วม', s.total, 'รายการ')}${stat('🥇 ทอง', s.gold)}${stat('🥈 เงิน', s.silver)}${stat('🥉 ทองแดง', s.bronze)}
-        ${stat('🏆 ชนะเลิศ', s.first)}
+        ${stat('ส่งแข่งขัน', s.total, 'รายการ')}${stat('🥇 ทอง', s.gold)}${stat('🥈 เงิน', s.silver)}${stat('🥉 ทองแดง', s.bronze)}
+        ${stat('🎗️ เข้าร่วม', s.joined)}${stat('🏆 ชนะเลิศ', s.first)}
       </div>
       <p class="muted">กรอกผลแล้ว ${s.done} จาก ${s.total} รายการ</p>
+      ${withdrawnCard()}
       ${compareCard(s)}
       <div class="card adminonly"><h3>ดึงผลจากเว็บเขต</h3>
         <p class="muted">อ่านผลจากหน้าประกาศผลของเขต แล้วให้ตรวจก่อนบันทึก${syncInfo()}</p>
@@ -305,9 +307,9 @@
         <div id="impMsg" class="muted"></div>
       </div>
       <div class="card"><h3>แยกตามกลุ่มสาระ</h3>
-        <table class="t"><thead><tr><th>กลุ่มสาระ</th><th>รายการ</th><th>ทอง</th><th>เงิน</th><th>ทองแดง</th><th>ชนะเลิศ</th></tr></thead><tbody>
+        <table class="t"><thead><tr><th>กลุ่มสาระ</th><th>รายการ</th><th>ทอง</th><th>เงิน</th><th>ทองแดง</th><th>เข้าร่วม</th><th>ชนะเลิศ</th></tr></thead><tbody>
         ${bySub.map(x => `<tr><td>${esc(x.sub)}<div class="bar">${seg(x.gold, maxN, 'g')}${seg(x.silver, maxN, 's')}${seg(x.bronze, maxN, 'b')}${seg(x.n - x.gold - x.silver - x.bronze, maxN, 'n')}</div></td>
-          <td>${x.n}</td><td>${x.gold}</td><td>${x.silver}</td><td>${x.bronze}</td><td>${x.first}</td></tr>`).join('')}
+          <td>${x.n}</td><td>${x.gold}</td><td>${x.silver}</td><td>${x.bronze}</td><td>${x.joined}</td><td>${x.first}</td></tr>`).join('')}
         </tbody></table></div>
       <div class="card"><h3>ผลรายการ</h3>
         ${dayChips('rDay')}
@@ -328,6 +330,14 @@
     $('#rMed').onchange = e => { state.rMed = e.target.value; render(); };
     if (admin) bindResultAdmin(s);
   }
+  /** รายการที่สละสิทธิ์ (ไม่ได้ไปแข่ง) — ไม่นับในยอดส่งแข่งขัน */
+  function withdrawnCard() {
+    const w = D.withdrawn || [];
+    if (!w.length) return '';
+    return `<details class="card"><summary>สละสิทธิ์ ${w.length} รายการ <small class="muted">(ไม่นับในยอดส่งแข่งขัน)</small></summary>
+      <div class="list">${w.map(i => `<div class="rrow"><div class="grow"><span class="no">${esc(i.no)}</span> <b>${esc(i.name)}</b> <small>${esc(i.subject)}</small></div>
+        <div class="adminonly"><button class="sm" data-unw="${esc(i.id)}">ยกเลิกสละสิทธิ์</button></div></div>`).join('')}</div></details>`;
+  }
   const stat = (l, n, u) => `<div class="stat"><small>${l}</small><b>${n}</b>${u ? `<small>${u}</small>` : ''}</div>`;
   const seg = (n, max, c) => n ? `<i class="${c}" style="width:${(n / max * 100).toFixed(1)}%"></i>` : '';
   function resultRow(i) {
@@ -337,7 +347,7 @@
         <small>${esc(i.students.join(', '))}</small></div>
       <div>${medalChip(i)}${i.score ? ` <small class="muted">${esc(i.score)} คะแนน</small>` : ''}</div>
       <div class="adminonly edit" data-id="${esc(i.id)}">
-        <select class="e-res"><option value="">— ผล —</option>${['ทอง', 'เงิน', 'ทองแดง', 'เข้าร่วม'].map(x => `<option ${i.result === x ? 'selected' : ''}>${x}</option>`).join('')}</select>
+        <select class="e-res"><option value="">— ผล —</option>${['ทอง', 'เงิน', 'ทองแดง', 'เข้าร่วม', 'สละสิทธิ์'].map(x => `<option ${i.result === x ? 'selected' : ''}>${x}</option>`).join('')}</select>
         <input class="e-rank" placeholder="อันดับ" value="${esc(i.rank)}" inputmode="numeric" title="1 = ชนะเลิศ">
         <input class="e-score" placeholder="คะแนน" value="${esc(i.score)}" inputmode="decimal">
         <button class="sm e-save">บันทึก</button>
@@ -347,6 +357,12 @@
   function bindResultAdmin(s) {
     $('#dlSum').onclick = () => dlSummary(1920, 'สรุปผล_1920.png');
     $('#dlSumV').onclick = () => dlSummary(4000, 'สรุปผล_ไวนิล_4000.png');
+    $('#dlDoc').onclick = async e => {
+      const b = e.target, t = b.textContent; b.disabled = true; b.textContent = 'กำลังสร้างไฟล์…';
+      try { saveBlob(await ResultDoc.build(D.items, D.withdrawn, D.config), `รายงานสรุปผล_ศิลปหัตถกรรม74_${new Date().toISOString().slice(0, 10)}.docx`); }
+      catch (err) { alertMsg(err.message); }
+      b.disabled = false; b.textContent = t;
+    };
     document.querySelectorAll('.edit').forEach(box => {
       const id = box.dataset.id, it = D.items.find(x => x.id === id);
       box.querySelector('.e-save').onclick = async e => {
@@ -354,6 +370,11 @@
         try {
           const rank = box.querySelector('.e-rank').value.replace(/\D/g, '');
           const body = { a: 'setResult', pw: admin, itemId: id, result: box.querySelector('.e-res').value, rank, score: box.querySelector('.e-score').value.trim() };
+          if (body.result === 'สละสิทธิ์') {
+            if (!confirm('ตั้ง "' + it.name + '" เป็นสละสิทธิ์?\nรายการนี้จะไม่นับในยอดส่งแข่งขัน และหายจากหน้าส่งรูป/การส่งรูป (ยกเลิกได้ที่การ์ด "สละสิทธิ์")')) { b.disabled = false; b.textContent = 'บันทึก'; return; }
+            Object.assign(body, { rank: '', score: '' });
+            await API.post(body); b.textContent = '✓ บันทึกแล้ว'; return load(true);
+          }
           await API.post(body); Object.assign(it, { result: body.result, rank: body.rank, score: body.score });
           b.textContent = '✓ บันทึกแล้ว'; setTimeout(render, 600);
         } catch (err) { alertMsg(err.message); b.disabled = false; b.textContent = 'บันทึก'; }
@@ -361,6 +382,11 @@
       const p = box.querySelector('.e-post'), v = box.querySelector('.e-vinyl');
       if (p) p.onclick = () => dlPoster(it, 1080, p);
       if (v) v.onclick = () => dlPoster(it, 2400, v);
+    });
+    document.querySelectorAll('[data-unw]').forEach(b => b.onclick = async () => {
+      b.disabled = true; b.textContent = 'กำลังยกเลิก…';
+      try { await API.post({ a: 'setResult', pw: admin, itemId: b.dataset.unw, result: '', rank: '', score: '' }); await load(true); }
+      catch (e) { alertMsg(e.message); b.disabled = false; b.textContent = 'ยกเลิกสละสิทธิ์'; }
     });
     $('#impWeb').onclick = () => importPreview('');
     $('#impPaste').onclick = () => { const t = $('#impText').value.trim(); if (!t) return alertMsg('ยังไม่ได้วางตาราง'); importPreview(t); };
