@@ -9,6 +9,7 @@
   let localQ = [];           // คิวรูปที่ยังส่งไม่เสร็จในเครื่องนี้
   let admin = ss.get('kc74pw') || '';
   let busy = false;          // กำลังส่งรูปจากหน้ารายการ
+  let reviewing = false;     // เปิดหน้าตรวจครอปรูปอยู่
   let exporting = false;     // กำลังสร้างไฟล์ ZIP (ห้ามรีเฟรชหน้า ไม่งั้นข้อความความคืบหน้าหาย)
   const state = { page: 'results', day: 'all', q: '', item: null, rDay: 'all', rSub: 'all', rMed: 'all', pDay: 'all', pMode: '' };
 
@@ -30,7 +31,7 @@
     b.innerHTML = `⏳ มีรูปรอส่งในเครื่องนี้ ${n} รูป ${err ? '— ' + esc(err.error) + ' (ระบบจะลองส่งใหม่เอง)' : '— กำลังส่ง…'} <button id="qretry">ส่งตอนนี้</button>`;
     $('#qretry').onclick = flush;
   }
-  async function flush() { await API.flush(refreshQueue); await refreshQueue(); if (!busy && !exporting) load(true); }
+  async function flush() { await API.flush(refreshQueue); await refreshQueue(); if (!busy && !exporting && !reviewing) load(true); }
 
   function setStatus(t, err) { const s = $('#status'); s.textContent = t; s.hidden = !t; s.className = err ? 'status err' : 'status'; s.onclick = err ? () => load() : null; }
 
@@ -449,14 +450,19 @@
     // รูปถ่ายไกล (กลุ่มคนกว้างไม่ถึงครึ่งรูป) ใช้ไฟล์ต้นฉบับ ซูมแล้วยังคม
     const bx = p && p.box ? p.box.split(',').map(Number) : null;
     const far = bx && bx.length === 4 && (bx[3] - bx[1]) < 500 && p.hasOrig;
-    const img = p ? await photoImage(p, size > 1200 || far ? 'orig' : 'web') : null;
+    const src = size > 1200 || far ? 'orig' : 'web';
+    const img = p ? (src === 'web' ? await photoCached(p) : await photoImage(p, 'orig')) : null;
     const c = document.createElement('canvas'); c.width = c.height = size;
-    await R.congrats(c, Object.assign({}, it, { photoBox: p && p.box }), img, D.config);
+    await R.congrats(c, Object.assign({}, it, { photoBox: p && p.box, crop: p && crops[p.id] }), img, D.config);
     const blob = await R.canvasBlob(c);
     c.width = c.height = 0;   // คืนหน่วยความจำทันที (สร้างหลายสิบภาพติดกัน)
     return { blob, noPhoto: !p };
   }
-  async function dlPoster(it, size, btn) {
+  function dlPoster(it, size, btn) {
+    if (!bestPhoto(it)) return dlPosterNow(it, size, btn);
+    openCropper(it, { okText: 'ดาวน์โหลด', onSave: () => dlPosterNow(it, size, btn) });
+  }
+  async function dlPosterNow(it, size, btn) {
     const t = btn.textContent; btn.disabled = true; btn.textContent = 'กำลังสร้าง…';
     try {
       const r = await posterBlob(it, size);
@@ -464,6 +470,139 @@
       if (r.noPhoto) alertMsg('รายการนี้ยังไม่มีรูป ภาพจึงเว้นกรอบรูปว่างไว้');
     } catch (e) { alertMsg(e.message); }
     btn.disabled = false; btn.textContent = t;
+  }
+  /* ================= ครอปรูปเอง (จำตำแหน่งไว้ในเบราว์เซอร์เครื่องนี้) ================= */
+  const CROP_KEY = 'kc74crop';
+  let crops = {};
+  try { crops = JSON.parse(localStorage.getItem(CROP_KEY) || '{}') || {}; } catch (e) { crops = {}; }
+  function saveCrops() { try { localStorage.setItem(CROP_KEY, JSON.stringify(crops)); } catch (e) { } }
+  const webImg = {};   // เก็บรูปขนาดเว็บไว้ใช้ซ้ำ (ไม่ต้องโหลดใหม่ตอนสร้าง ZIP)
+  function photoCached(p) {
+    if (!webImg[p.id]) webImg[p.id] = photoImage(p, 'web').catch(e => { delete webImg[p.id]; throw e; });
+    return webImg[p.id];
+  }
+  let cssDone = false;
+  function cropCss() {
+    if (cssDone) return; cssDone = true;
+    const st = document.createElement('style');
+    st.textContent = `
+.kcrev{position:fixed;inset:0;z-index:16;background:#f3f6f2;overflow:auto;-webkit-overflow-scrolling:touch}
+.kcrev-top{position:sticky;top:0;z-index:1;background:#0b6b2e;color:#fff;padding:10px 14px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;box-shadow:0 2px 8px rgba(0,0,0,.2)}
+.kcrev-top>div:first-child{flex:1;min-width:220px}.kcrev-top b{display:block;font-size:17px}.kcrev-top small{opacity:.9}
+.kcrev-btns{display:flex;gap:8px}.kcrev-btns button{border:0;border-radius:10px;padding:9px 14px;font-weight:700;background:#fff;color:#0b6b2e}
+.kcrev-btns .go{background:#ffd54f;color:#3a2a00}
+.kcrev-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:12px;padding:14px;max-width:1400px;margin:0 auto}
+.kcrev figure{margin:0;background:#fff;border-radius:12px;padding:8px;box-shadow:0 1px 4px rgba(0,0,0,.12);cursor:pointer;border:3px solid transparent}
+.kcrev figure:hover{border-color:#8fc79f}.kcrev figure.done{border-color:#1e8e4a}
+.kcrev canvas{width:100%;height:auto;display:block;border-radius:8px;background:#e7efe3}
+.kcrev figcaption{font-size:13.5px;line-height:1.35;margin-top:6px}.kcrev figcaption em{font-style:normal;color:#1e8e4a;font-weight:700}
+.kcrev figcaption em.bad{color:#c62828}
+.kccrop{position:fixed;inset:0;z-index:18;background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center;padding:10px}
+.kccrop-box{background:#fff;border-radius:16px;padding:14px;width:100%;max-width:560px;max-height:100%;overflow:auto}
+.kccrop-box h3{margin:0 0 8px;font-size:16px}
+.kccrop-stage{position:relative}.kccrop-stage canvas{width:100%;height:auto;display:block;border-radius:10px;touch-action:none;cursor:grab}
+.kccrop-stage canvas:active{cursor:grabbing}
+.kccrop-load{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;background:rgba(255,255,255,.8);font-weight:700}
+.kccrop-zoom{display:flex;gap:10px;align-items:center;margin:10px 0 2px;font-size:14px}.kccrop-zoom input{flex:1}
+.kccrop-hint{font-size:13px;color:#666;margin:4px 0 8px}
+.kccrop-btns{display:flex;gap:8px;flex-wrap:wrap}.kccrop-btns button{flex:1;min-width:110px;border:1px solid #cdd8cf;background:#fff;border-radius:10px;padding:10px;font-weight:700}
+.kccrop-btns .ok{background:#0b6b2e;color:#fff;border-color:#0b6b2e}`;
+    document.head.appendChild(st);
+  }
+
+  /** หน้าตรวจก่อนดาวน์โหลดทั้งหมด: ภาพตัวอย่างทุกรายการ กดภาพเพื่อครอปเอง แล้วค่อยกดดาวน์โหลด */
+  function openReview(its, size, tag) {
+    cropCss(); reviewing = true;
+    const ov = document.createElement('div'); ov.className = 'kcrev';
+    ov.innerHTML = `<div class="kcrev-top"><div><b>ตรวจรูปก่อนดาวน์โหลด${tag === 'ไวนิล' ? 'ไฟล์ไวนิล' : 'ภาพโพสต์'} (${its.length} รายการ)</b>
+        <small>กดที่ภาพเพื่อครอปเอง · ภาพที่ครอปแล้วมีกรอบสีเขียว · ระบบจำตำแหน่งไว้ในเครื่องนี้ ใช้ได้ทั้งภาพโพสต์และไวนิล</small></div>
+      <div class="kcrev-btns"><button class="go" id="revGo">ดาวน์โหลดทั้งหมด (ZIP)</button><button id="revClose">ปิด</button></div></div>
+      <div class="kcrev-grid">${its.map((it, k) => `<figure data-k="${k}"><canvas width="360" height="360"></canvas>
+        <figcaption><b>${esc(it.no)}</b> ${esc(it.name)} <em></em></figcaption></figure>`).join('')}</div>`;
+    document.body.appendChild(ov); document.body.style.overflow = 'hidden';
+    let closed = false;
+    const close = () => { closed = true; reviewing = false; ov.remove(); document.body.style.overflow = ''; };
+    ov.querySelector('#revClose').onclick = close;
+    ov.querySelector('#revGo').onclick = () => zipBuild(its, size, tag);
+    const figs = [...ov.querySelectorAll('figure')];
+    async function draw(k) {
+      const it = its[k], f = figs[k], c = f.querySelector('canvas'), em = f.querySelector('em'), p = bestPhoto(it);
+      let img = null;
+      if (p) { try { img = await photoCached(p); } catch (e) { em.textContent = '· โหลดรูปไม่ได้'; em.className = 'bad'; } }
+      else { em.textContent = '· ยังไม่มีรูป'; em.className = 'bad'; }
+      await R.congrats(c, Object.assign({}, it, { photoBox: p && p.box, crop: p && crops[p.id] }), img, D.config);
+      const mine = !!(p && crops[p.id]);
+      f.classList.toggle('done', mine);
+      if (img) { em.textContent = mine ? '· ✓ ครอปเองแล้ว' : ''; em.className = ''; }
+    }
+    figs.forEach((f, k) => f.onclick = () => {
+      if (!bestPhoto(its[k])) return alertMsg('รายการนี้ยังไม่มีรูป');
+      openCropper(its[k], { onSave: () => draw(k) });
+    });
+    // วาดภาพตัวอย่างทีละ 3 รายการพร้อมกัน
+    let next = 0;
+    const worker = async () => { while (!closed && next < its.length) { const k = next++; try { await draw(k); } catch (e) { } } };
+    worker(); worker(); worker();
+  }
+
+  /** หน้าต่างครอปรูปเอง: ลากรูปเพื่อเลื่อน แถบเลื่อนเพื่อซูม เห็นผลบนภาพจริงทันที */
+  async function openCropper(it, opt) {
+    cropCss();
+    const p = bestPhoto(it);
+    const ov = document.createElement('div'); ov.className = 'kccrop';
+    ov.innerHTML = `<div class="kccrop-box"><h3>ครอปรูป · ${esc(it.no)} ${esc(it.name)}</h3>
+      <div class="kccrop-stage"><canvas width="720" height="720"></canvas><div class="kccrop-load">กำลังโหลดรูป…</div></div>
+      <label class="kccrop-zoom">ย่อ <input type="range" min="1" max="3" step="0.01" value="1"> ขยาย</label>
+      <p class="kccrop-hint">ลากรูปในกรอบเพื่อเลื่อนตำแหน่ง ให้เห็นหน้าทุกคน</p>
+      <div class="kccrop-btns"><button id="cpAuto">กลับเป็นอัตโนมัติ</button><button id="cpCancel">ยกเลิก</button><button class="ok" id="cpOk">${esc(opt.okText || 'ตกลง')}</button></div></div>`;
+    document.body.appendChild(ov);
+    const close = () => ov.remove();
+    ov.querySelector('#cpCancel').onclick = close;
+    const c = ov.querySelector('canvas'), zr = ov.querySelector('input'), ld = ov.querySelector('.kccrop-load');
+    let img;
+    try { img = await photoCached(p); } catch (e) { close(); return alertMsg(e.message); }
+    const IW = img.width, IH = img.height;
+    const base = Object.assign({}, it, { photoBox: p.box });
+    let cur = crops[p.id] ? crops[p.id].slice() : null, auto = !cur;
+    let drawing = null, again = false;
+    const draw = async () => {
+      if (drawing) { again = true; return drawing; }
+      drawing = R.congrats(c, Object.assign({}, base, { crop: cur }), img, D.config);
+      await drawing; drawing = null;
+      if (again) { again = false; return draw(); }
+    };
+    const A = () => c._frame.w / c._frame.h;
+    const maxW = () => Math.min(IW, IH * A());
+    const fromRect = r => [(r.sx + r.sw / 2) / IW, (r.sy + r.sh / 2) / IH, r.sw / IW];
+    const normalize = () => { cur = fromRect(R.cropRect(IW, IH, A(), '', cur)); };
+    const syncZoom = () => { zr.value = String(Math.min(3, Math.max(1, maxW() / (cur[2] * IW)))); };
+    await draw(); ld.remove();
+    if (!cur) cur = fromRect(c._crop);
+    syncZoom();
+    zr.oninput = () => { cur[2] = maxW() / Number(zr.value) / IW; normalize(); auto = false; draw(); };
+    let drag = null;
+    c.onpointerdown = e => {
+      const f = c._frame, rc = c.getBoundingClientRect(), sc = c.width / rc.width;
+      const x = (e.clientX - rc.left) * sc, y = (e.clientY - rc.top) * sc;
+      if (x < f.x || x > f.x + f.w || y < f.y || y > f.y + f.h) return;
+      drag = { x: e.clientX, y: e.clientY, cur: cur.slice(), sc };
+      c.setPointerCapture(e.pointerId); e.preventDefault();
+    };
+    c.onpointermove = e => {
+      if (!drag) return;
+      const k = drag.cur[2] * IW / c._frame.w * drag.sc;   // พิกเซลรูป ต่อ 1 พิกเซลบนจอ
+      cur = [drag.cur[0] - (e.clientX - drag.x) * k / IW, drag.cur[1] - (e.clientY - drag.y) * k / IH, drag.cur[2]];
+      normalize(); auto = false; draw();
+    };
+    c.onpointerup = c.onpointercancel = () => { drag = null; };
+    ov.querySelector('#cpAuto').onclick = async () => {
+      cur = null; await draw(); cur = fromRect(c._crop); syncZoom(); auto = true;
+    };
+    ov.querySelector('#cpOk').onclick = async () => {
+      if (auto) delete crops[p.id]; else crops[p.id] = cur.map(v => +v.toFixed(4));
+      saveCrops(); close();
+      if (opt.onSave) await opt.onSave();
+    };
   }
   /** งานสร้างไฟล์นาน ๆ: แสดงหน้าต่างความคืบหน้าที่ไม่หายตอนหน้าเว็บรีเฟรชข้อมูล และกันปิดหน้าโดยไม่ตั้งใจ */
   async function runJob(title, fn) {
@@ -485,6 +624,9 @@
   function zipAll(size, tag) {
     const its = D.items.filter(i => ['ทอง', 'เงิน', 'ทองแดง'].includes(i.result));
     if (!its.length) return alertMsg('ยังไม่มีรายการที่ได้เหรียญ');
+    openReview(its, size, tag);
+  }
+  function zipBuild(its, size, tag) {
     return runJob(tag === 'ไวนิล' ? 'กำลังสร้างไฟล์ไวนิลทั้งหมด' : 'กำลังสร้างภาพโพสต์ทั้งหมด', async prog => {
       const zip = new JSZip(); const miss = [], bad = [];
       for (let k = 0; k < its.length; k++) {
@@ -664,6 +806,6 @@
 
   window.addEventListener('online', flush);
   setInterval(() => { if (localQ.length) flush(); }, 30000);
-  setInterval(() => { if (!document.hidden && !busy && !exporting && !state.item && !document.querySelector('.edit select:focus, input:focus')) load(true); }, 60000);
+  setInterval(() => { if (!document.hidden && !busy && !exporting && !reviewing && !state.item && !document.querySelector('.edit select:focus, input:focus')) load(true); }, 60000);
   refreshQueue().then(() => { load(); if (localQ.length) flush(); });
 })();

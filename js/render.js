@@ -47,26 +47,40 @@ const R = (() => {
     ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
   }
   /** ตัดรูปให้เต็มกรอบ: ถ้ามีกรอบคนจาก AI ("ymin,xmin,ymax,xmax" 0-1000) จะจัดกลุ่มคนให้อยู่กลางช่อง
-   *  ถ้าไม่มี ตัดค่อนลงล่าง (รูปหมู่ คนมักอยู่ครึ่งล่าง) */
-  function drawCover(ctx, img, x, y, w, h, box) {
-    const A = w / h, IW = img.width, IH = img.height;
-    const b = String(box || '').split(',').map(Number);
+   *  ถ้าไม่มี ตัดค่อนขึ้นบน (เก็บหัวคนไว้ก่อน) */
+  /** คำนวณส่วนของรูปที่จะใช้ {sx,sy,sw,sh} (หน่วยพิกเซลของรูป) สำหรับกรอบอัตราส่วน A = กว้าง/สูง
+   *  crop = [cx, cy, fw] ที่แอดมินครอปเอง (จุดกึ่งกลาง และความกว้าง เป็นสัดส่วน 0-1 ของรูป) ใช้ก่อนเสมอ */
+  function cropRect(IW, IH, A, box, crop) {
+    const maxW = Math.min(IW, IH * A);   // กว้างสุดที่ยังเต็มกรอบ (ไม่เหลือขอบว่าง)
     let sx, sy, sw, sh;
-    if (b.length === 4 && b.every(v => isFinite(v)) && b[2] > b[0] && b[3] > b[1]) {
-      let y0 = b[0] / 1000 * IH, x0 = b[1] / 1000 * IW, y1 = b[2] / 1000 * IH, x1 = b[3] / 1000 * IW;
-      const bh = y1 - y0, bw = x1 - x0;
-      y0 -= bh * 0.30; y1 += bh * 0.03; x0 -= bw * 0.08; x1 += bw * 0.08;   // เว้นเหนือหัวให้เห็นป้ายงานด้านหลัง (แบบตัวอย่างที่ครูชอบ)
-      sw = Math.max(x1 - x0, (y1 - y0) * A, IW * 0.3); sh = sw / A;   // ซูมได้สูงสุดราว 3 เท่า กันภาพแตก
-      if (sw > IW) { sw = IW; sh = sw / A; }
-      if (sh > IH) { sh = IH; sw = sh * A; }
-      sx = (x0 + x1) / 2 - sw / 2;
-      sy = sh >= y1 - y0 ? (y0 + y1) / 2 - sh / 2 : y0;   // กลุ่มสูงเกินช่อง: เก็บหัวไว้ก่อน
-      sx = Math.max(0, Math.min(IW - sw, sx)); sy = Math.max(0, Math.min(IH - sh, sy));
+    if (Array.isArray(crop) && crop.length === 3 && crop.every(v => isFinite(v))) {
+      sw = Math.max(maxW / 4, Math.min(maxW, crop[2] * IW)); sh = sw / A;
+      sx = crop[0] * IW - sw / 2; sy = crop[1] * IH - sh / 2;
     } else {
-      const s = Math.max(w / IW, h / IH); sw = w / s; sh = h / s;
-      sx = (IW - sw) / 2; sy = Math.max(0, (IH - sh) * 0.62);
+      const b = String(box || '').split(',').map(Number);
+      if (b.length === 4 && b.every(v => isFinite(v)) && b[2] > b[0] && b[3] > b[1]) {
+        let y0 = b[0] / 1000 * IH, x0 = b[1] / 1000 * IW, y1 = b[2] / 1000 * IH, x1 = b[3] / 1000 * IW;
+        const bh = y1 - y0, bw = x1 - x0;
+        y0 -= bh * 0.30; y1 += bh * 0.03; x0 -= bw * 0.08; x1 += bw * 0.08;   // เว้นเหนือหัวให้เห็นป้ายงานด้านหลัง (แบบตัวอย่างที่ครูชอบ)
+        sw = Math.max(x1 - x0, (y1 - y0) * A, IW * 0.3); sh = sw / A;   // ซูมได้สูงสุดราว 3 เท่า กันภาพแตก
+        if (sw > IW) { sw = IW; sh = sw / A; }
+        if (sh > IH) { sh = IH; sw = sh * A; }
+        sx = (x0 + x1) / 2 - sw / 2;
+        sy = sh >= y1 - y0 ? (y0 + y1) / 2 - sh / 2 : y0;   // กลุ่มสูงเกินช่อง: เก็บหัวไว้ก่อน
+      } else {
+        // ไม่มีกรอบคน: เก็บส่วนบนค่อนกลางไว้ (หัว/หน้าคนมักอยู่ช่วงบน) ดีกว่าตัดหัวทิ้งแล้วเห็นแต่เท้า
+        sw = maxW; sh = sw / A;
+        sx = (IW - sw) / 2; sy = (IH - sh) * 0.1;
+      }
     }
-    ctx.drawImage(img, sx, sy, sw, sh, x, y, w, h);
+    sx = Math.max(0, Math.min(IW - sw, sx)); sy = Math.max(0, Math.min(IH - sh, sy));
+    return { sx, sy, sw, sh };
+  }
+  /** ตัดรูปให้เต็มกรอบ: ครอปเอง > กรอบคนจาก AI ("ymin,xmin,ymax,xmax" 0-1000) > ค่อนขึ้นบน */
+  function drawCover(ctx, img, x, y, w, h, box, crop) {
+    const c = cropRect(img.width, img.height, w / h, box, crop);
+    ctx.drawImage(img, c.sx, c.sy, c.sw, c.sh, x, y, w, h);
+    return c;
   }
   function joinThai(a) { return a.length <= 1 ? (a[0] || '') : a.slice(0, -1).join(' ') + ' และ' + a[a.length - 1]; }
 
@@ -157,8 +171,9 @@ const R = (() => {
     ctx.restore();
     if (photo) {
       ctx.save(); rrect(ctx, u(px), u(py), u(pw), u(ph), u(pr)); ctx.clip();
-      drawCover(ctx, photo, u(px), u(py), u(pw), u(ph), it.photoBox); ctx.restore();
+      canvas._crop = drawCover(ctx, photo, u(px), u(py), u(pw), u(ph), it.photoBox, it.crop); ctx.restore();
     }
+    canvas._frame = { x: u(px), y: u(py), w: u(pw), h: u(ph) };   // ตำแหน่งกรอบรูป (ใช้ตอนลากครอป)
     rrect(ctx, u(px), u(py), u(pw), u(ph), u(pr));
     ctx.lineWidth = u(6); ctx.strokeStyle = '#ffe699'; ctx.stroke();
 
@@ -235,5 +250,5 @@ const R = (() => {
 
   function canvasBlob(canvas, type, q) { return new Promise(res => canvas.toBlob(res, type || 'image/png', q)); }
 
-  return { congrats, summary, stats, awardText, resultLabel, loadImg, fontsReady, canvasBlob };
+  return { congrats, cropRect, summary, stats, awardText, resultLabel, loadImg, fontsReady, canvasBlob };
 })();
