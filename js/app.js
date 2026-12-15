@@ -408,7 +408,7 @@
   }
   function syncInfo() {
     try { const x = JSON.parse(D.config.syncLast || '{}'); if (!x.t) return '';
-      return `<br>ดึงอัตโนมัติล่าสุด ${new Date(x.t).toLocaleString('th-TH', { dateStyle: 'short', timeStyle: 'short' })} · อ่านผลได้ ${x.web} รายการ · เพิ่ม/แก้ ${x.added}${x.conflicts ? ' · <b>รอตัดสินใจ: ไม่ตรงกัน ' + x.conflicts + '</b>' : ''}${x.withdraws ? ' · <b>เสนอสละสิทธิ์ ' + x.withdraws + '</b>' : ''}${x.pending ? ' · ยังเปิดหน้าไม่ได้ ' + x.pending + ' (กำลังลองต่อ)' : ''}${x.unreadable ? ' · <b>เปิดไม่ได้ ' + x.unreadable + '</b>' : ''}${x.unmatched ? ' · จับคู่ไม่ได้ ' + x.unmatched : ''}`;
+      return `<br>ดึงอัตโนมัติล่าสุด ${new Date(x.t).toLocaleString('th-TH', { dateStyle: 'short', timeStyle: 'short' })} ${x.acts ? ' · รายชื่อกิจกรรม ' + x.acts : ''} · อ่านผลได้ ${x.web} รายการ · เพิ่ม/แก้ ${x.added}${x.conflicts ? ' · <b>รอตัดสินใจ: ไม่ตรงกัน ' + x.conflicts + '</b>' : ''}${x.withdraws ? ' · <b>เสนอสละสิทธิ์ ' + x.withdraws + '</b>' : ''}${x.pending ? ' · ยังเปิดหน้าไม่ได้ ' + x.pending + ' (กำลังลองต่อ)' : ''}${x.unreadable ? ' · <b>เปิดไม่ได้ ' + x.unreadable + '</b>' : ''}${x.unmatched ? ' · จับคู่ไม่ได้ ' + x.unmatched : ''}`;
     } catch (e) { return ''; }
   }
   async function importPreview(text) {
@@ -448,7 +448,7 @@
     const wrow = withdraws.map((x, k) => `<tr><td><input type="checkbox" data-w="${k}"></td><td>${nm(x)}</td><td><small>${curLab(x)}</small></td></tr>`).join('');
     const found = new Set(r.matches.concat(conflicts, withdraws).map(x => x.itemId));
     const notOnWeb = D.items.filter(i => !found.has(i.id));
-    openModal(`<h3>ผลจากเว็บเขต ${r.total} รายการ</h3>
+    openModal(`<h3>ผลจากเว็บเขต ${r.total} รายการ</h3>${r.acts != null ? `<p class="muted">อ่านรายชื่อกิจกรรมบนเว็บเขตได้ ${r.acts} กิจกรรม${r.actsComplete === false ? ' <b class="warn">(ยังไม่ครบ กดดึงผลอีกครั้ง)</b>' : ''}</p>` : ''}
       <p class="muted">ใช้หน้ารายกิจกรรมของเขตเป็นหลัก และหน้าสรุปประกอบ · สีเหลือง = ทับผลเดิม · สีเทา = ตรงกับที่มีแล้ว</p>
       <div class="tscroll"><table class="t imp"><thead><tr><th></th><th>รายการของเรา</th><th>ผลจากเว็บ</th><th>ผลเดิม</th></tr></thead><tbody>${rows || '<tr><td colspan="4">ไม่มี</td></tr>'}</tbody></table></div>
       ${conflicts.length ? `<h4>⚠️ หน้าสรุปกับหน้ารายกิจกรรมไม่ตรงกัน ${conflicts.length} รายการ — เลือกว่าจะใช้ค่าไหน</h4>
