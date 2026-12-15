@@ -408,31 +408,52 @@
   }
   function syncInfo() {
     try { const x = JSON.parse(D.config.syncLast || '{}'); if (!x.t) return '';
-      return `<br>ดึงอัตโนมัติล่าสุด ${new Date(x.t).toLocaleString('th-TH', { dateStyle: 'short', timeStyle: 'short' })} · บนเว็บ ${x.web} รายการ · เพิ่ม/แก้ ${x.added}${x.unmatched ? ' · จับคู่ไม่ได้ ' + x.unmatched : ''}`;
+      return `<br>ดึงอัตโนมัติล่าสุด ${new Date(x.t).toLocaleString('th-TH', { dateStyle: 'short', timeStyle: 'short' })} · อ่านผลได้ ${x.web} รายการ · เพิ่ม/แก้ ${x.added}${x.conflicts ? ' · <b>รอตัดสินใจ: ไม่ตรงกัน ' + x.conflicts + '</b>' : ''}${x.withdraws ? ' · <b>เสนอสละสิทธิ์ ' + x.withdraws + '</b>' : ''}${x.unmatched ? ' · จับคู่ไม่ได้ ' + x.unmatched : ''}`;
     } catch (e) { return ''; }
   }
   async function importPreview(text) {
-    const m = $('#impMsg'); m.className = 'muted'; m.innerHTML = '<span class="spin"></span> กำลังอ่านผล…';
+    const m = $('#impMsg'); m.className = 'muted';
+    m.innerHTML = '<span class="spin"></span> กำลังอ่านผลจากเว็บเขต (เปิดหน้ารายกิจกรรมทีละรายการ อาจใช้เวลา 1–2 นาที)…';
     let r;
-    try { r = await API.post({ a: 'importPreview', pw: admin, text }, 120000); }
+    try { r = await API.post({ a: 'importPreview', pw: admin, text }, 330000); }
     catch (e) { m.className = 'msg err'; m.textContent = e.message + (text ? '' : ' — ลองคัดลอกตารางมาวางเองด้านล่าง'); return; }
     m.textContent = '';
-    const same = x => x.cur.result === x.result && String(x.cur.score || '') === String(x.score || '') && (x.first ? String(x.cur.rank) === '1' : String(x.cur.rank) !== '1');
+    const conflicts = r.conflicts || [], withdraws = r.withdraws || [];
+    const same = x => x.cur.result === x.result && String(x.cur.score || '') === String(x.score || '') &&
+      (x.first ? String(x.cur.rank) === '1' : !(x.clearFirst && String(x.cur.rank) === '1'));
+    const lab = x => esc(R.resultLabel(x)) + (x.score ? ' <small>' + esc(x.score) + '</small>' : '');
+    const curLab = x => x.cur.result ? esc(R.resultLabel(x.cur)) + (x.cur.score ? ' ' + esc(x.cur.score) : '') : '—';
+    const nm = x => `<b>${esc(x.no)}</b> ${esc(x.name)}${x.webName && x.webName !== x.name ? `<br><small class="muted">เว็บ: ${esc(x.webName)}</small>` : ''}`;
     const rows = r.matches.map((x, k) => `<tr class="${same(x) ? 'same' : x.cur.result ? 'chg' : ''}">
-        <td><input type="checkbox" data-k="${k}" ${same(x) ? '' : 'checked'}></td>
-        <td><b>${esc(x.no)}</b> ${esc(x.name)}${x.webName !== x.name ? `<br><small class="muted">เว็บ: ${esc(x.webName)}</small>` : ''}</td>
-        <td>${esc(R.resultLabel(x))}<br><small>${esc(x.score)}</small></td>
-        <td><small>${x.cur.result ? esc(R.resultLabel(x.cur)) + (x.cur.score ? ' ' + esc(x.cur.score) : '') : '—'}</small></td></tr>`).join('');
-    const found = new Set(r.matches.map(x => x.itemId));
+        <td><input type="checkbox" data-m="${k}" ${same(x) ? '' : 'checked'}></td>
+        <td>${nm(x)}${x.sumOnly ? '<br><small class="muted">ใช้หน้าสรุปอย่างเดียว (หาหน้ารายกิจกรรมไม่เจอ)</small>' : ''}</td>
+        <td>${lab(x)}</td><td><small>${curLab(x)}</small></td></tr>`).join('');
+    const crow = conflicts.map((x, k) => `<tr class="chg"><td>${nm(x)}<br><small>ผลเดิม: ${curLab(x)}</small></td>
+        <td><label><input type="radio" name="cf${k}" value="d"> ${lab(x)}</label></td>
+        <td><label><input type="radio" name="cf${k}" value="s"> ${lab(Object.assign({}, x.alt))}</label></td>
+        <td><label><input type="radio" name="cf${k}" value="" checked> ไม่บันทึก</label></td></tr>`).join('');
+    const wrow = withdraws.map((x, k) => `<tr><td><input type="checkbox" data-w="${k}"></td><td>${nm(x)}</td><td><small>${curLab(x)}</small></td></tr>`).join('');
+    const found = new Set(r.matches.concat(conflicts, withdraws).map(x => x.itemId));
     const notOnWeb = D.items.filter(i => !found.has(i.id));
     openModal(`<h3>ผลจากเว็บเขต ${r.total} รายการ</h3>
-      <p class="muted">ติ๊กรายการที่จะบันทึก · สีเหลือง = ทับผลเดิม · สีเทา = ตรงกับที่มีแล้ว</p>
+      <p class="muted">ใช้หน้ารายกิจกรรมของเขตเป็นหลัก และหน้าสรุปประกอบ · สีเหลือง = ทับผลเดิม · สีเทา = ตรงกับที่มีแล้ว</p>
       <div class="tscroll"><table class="t imp"><thead><tr><th></th><th>รายการของเรา</th><th>ผลจากเว็บ</th><th>ผลเดิม</th></tr></thead><tbody>${rows || '<tr><td colspan="4">ไม่มี</td></tr>'}</tbody></table></div>
+      ${conflicts.length ? `<h4>⚠️ หน้าสรุปกับหน้ารายกิจกรรมไม่ตรงกัน ${conflicts.length} รายการ — เลือกว่าจะใช้ค่าไหน</h4>
+        <div class="tscroll"><table class="t imp"><thead><tr><th>รายการ</th><th>หน้ารายกิจกรรม</th><th>หน้าสรุป</th><th></th></tr></thead><tbody>${crow}</tbody></table></div>` : ''}
+      ${withdraws.length ? `<h4>🚫 เสนอเป็นสละสิทธิ์ ${withdraws.length} รายการ (หน้ารายกิจกรรมไม่มีคะแนน) — ติ๊กรายการที่ยืนยัน</h4>
+        <div class="tscroll"><table class="t imp"><thead><tr><th></th><th>รายการ</th><th>ผลเดิม</th></tr></thead><tbody>${wrow}</tbody></table></div>` : ''}
       ${r.unmatched.length ? `<h4>จับคู่ไม่ได้ ${r.unmatched.length} รายการ (กรอกเอง)</h4><ul>${r.unmatched.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
       ${notOnWeb.length ? `<details><summary>ยังไม่พบในประกาศ ${notOnWeb.length} รายการ</summary><ul>${notOnWeb.map(i => `<li>${esc(i.no)} ${esc(i.name)}${i.result ? ' (' + esc(R.resultLabel(i)) + ')' : ''}</li>`).join('')}</ul></details>` : ''}
       <button class="primary" id="impGo">บันทึกรายการที่เลือก</button><div id="impGoMsg" class="msg"></div>`);
+    const pick = x => ({ itemId: x.itemId, result: x.result, rank: x.rank, first: x.first, score: x.score, clearFirst: x.clearFirst });
     $('#impGo').onclick = async () => {
-      const list = [...document.querySelectorAll('.imp [data-k]:checked')].map(c => r.matches[+c.dataset.k]).map(x => ({ itemId: x.itemId, result: x.result, rank: x.rank, first: x.first, score: x.score }));
+      const list = [...document.querySelectorAll('.imp [data-m]:checked')].map(c => pick(r.matches[+c.dataset.m]));
+      conflicts.forEach((x, k) => {
+        const v = (document.querySelector(`input[name="cf${k}"]:checked`) || {}).value;
+        if (v === 'd') list.push(pick(x));
+        if (v === 's') list.push(pick(Object.assign({}, x, x.alt)));
+      });
+      document.querySelectorAll('.imp [data-w]:checked').forEach(c => list.push(pick(withdraws[+c.dataset.w])));
       if (!list.length) return ($('#impGoMsg').textContent = 'ยังไม่ได้เลือกรายการ');
       $('#impGo').disabled = true; $('#impGoMsg').innerHTML = '<span class="spin"></span> กำลังบันทึก…';
       try {

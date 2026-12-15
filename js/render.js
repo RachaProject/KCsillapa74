@@ -98,7 +98,7 @@ const R = (() => {
   function resultLabel(it) {
     if (!it.result) return '';
     const r = Number(it.rank);
-    const base = it.result === 'เข้าร่วม' ? 'เข้าร่วม' : 'เหรียญ' + it.result;
+    const base = ['เข้าร่วม', 'สละสิทธิ์'].includes(it.result) ? it.result : 'เหรียญ' + it.result;
     return base + (r === 1 ? ' · ชนะเลิศ' : r > 1 ? ' · อันดับ ' + r : '');
   }
 
