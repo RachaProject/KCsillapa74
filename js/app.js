@@ -9,6 +9,7 @@
   let localQ = [];           // คิวรูปที่ยังส่งไม่เสร็จในเครื่องนี้
   let admin = ss.get('kc74pw') || '';
   let busy = false;          // กำลังส่งรูปจากหน้ารายการ
+  let exporting = false;     // กำลังสร้างไฟล์ ZIP (ห้ามรีเฟรชหน้า ไม่งั้นข้อความความคืบหน้าหาย)
   const state = { page: 'results', day: 'all', q: '', item: null, rDay: 'all', rSub: 'all', rMed: 'all', pDay: 'all', pMode: '' };
 
   /* ================= โหลดข้อมูล ================= */
@@ -29,7 +30,7 @@
     b.innerHTML = `⏳ มีรูปรอส่งในเครื่องนี้ ${n} รูป ${err ? '— ' + esc(err.error) + ' (ระบบจะลองส่งใหม่เอง)' : '— กำลังส่ง…'} <button id="qretry">ส่งตอนนี้</button>`;
     $('#qretry').onclick = flush;
   }
-  async function flush() { await API.flush(refreshQueue); await refreshQueue(); if (!busy) load(true); }
+  async function flush() { await API.flush(refreshQueue); await refreshQueue(); if (!busy && !exporting) load(true); }
 
   function setStatus(t, err) { const s = $('#status'); s.textContent = t; s.hidden = !t; s.className = err ? 'status err' : 'status'; s.onclick = err ? () => load() : null; }
 
@@ -451,7 +452,9 @@
     const img = p ? await photoImage(p, size > 1200 || far ? 'orig' : 'web') : null;
     const c = document.createElement('canvas'); c.width = c.height = size;
     await R.congrats(c, Object.assign({}, it, { photoBox: p && p.box }), img, D.config);
-    return { blob: await R.canvasBlob(c), noPhoto: !p };
+    const blob = await R.canvasBlob(c);
+    c.width = c.height = 0;   // คืนหน่วยความจำทันที (สร้างหลายสิบภาพติดกัน)
+    return { blob, noPhoto: !p };
   }
   async function dlPoster(it, size, btn) {
     const t = btn.textContent; btn.disabled = true; btn.textContent = 'กำลังสร้าง…';
@@ -462,18 +465,46 @@
     } catch (e) { alertMsg(e.message); }
     btn.disabled = false; btn.textContent = t;
   }
-  async function zipAll(size, tag) {
+  /** งานสร้างไฟล์นาน ๆ: แสดงหน้าต่างความคืบหน้าที่ไม่หายตอนหน้าเว็บรีเฟรชข้อมูล และกันปิดหน้าโดยไม่ตั้งใจ */
+  async function runJob(title, fn) {
+    if (exporting) return alertMsg('กำลังสร้างไฟล์อื่นอยู่ รอให้เสร็จก่อน');
+    exporting = true;
+    const guard = e => { e.preventDefault(); e.returnValue = ''; };
+    window.addEventListener('beforeunload', guard);
+    const prog = t => pop('busy', `<div class="spin big"></div><h2>${esc(title)}</h2><p>${esc(t || '')}</p><p class="dont">อย่าเพิ่งปิดหรือสลับหน้านี้</p>`);
+    let msg = '';
+    try { prog('เริ่ม…'); msg = await fn(prog); }
+    catch (e) { msg = 'สร้างไฟล์ไม่สำเร็จ: ' + (e.message || e); }
+    finally {
+      window.removeEventListener('beforeunload', guard);
+      exporting = false;
+      const el = $('#sendPop'); if (el) el.hidden = true;
+    }
+    if (msg) openModal(`<p style="white-space:pre-line">${esc(msg)}</p>`);
+  }
+  function zipAll(size, tag) {
     const its = D.items.filter(i => ['ทอง', 'เงิน', 'ทองแดง'].includes(i.result));
     if (!its.length) return alertMsg('ยังไม่มีรายการที่ได้เหรียญ');
-    const m = $('#zipMsg'); const zip = new JSZip(); const miss = [];
-    for (let k = 0; k < its.length; k++) {
-      m.textContent = `กำลังสร้าง ${k + 1}/${its.length}…`;
-      try { const r = await posterBlob(its[k], size); zip.file(fname(its[k], tag), r.blob); if (r.noPhoto) miss.push(its[k].no); }
-      catch (e) { miss.push(its[k].no + '(ผิดพลาด)'); }
-    }
-    m.textContent = 'กำลังรวมไฟล์…';
-    saveBlob(await zip.generateAsync({ type: 'blob' }), `${tag}_ศิลปหัตถกรรม74_${new Date().toISOString().slice(0, 10)}.zip`);
-    m.textContent = miss.length ? 'เสร็จแล้ว · ไม่มีรูป/ผิดพลาด: รายการที่ ' + miss.join(', ') : 'เสร็จแล้ว';
+    return runJob(tag === 'ไวนิล' ? 'กำลังสร้างไฟล์ไวนิลทั้งหมด' : 'กำลังสร้างภาพโพสต์ทั้งหมด', async prog => {
+      const zip = new JSZip(); const miss = [], bad = [];
+      for (let k = 0; k < its.length; k++) {
+        prog(`ภาพที่ ${k + 1} จาก ${its.length} · ${its[k].name}`);
+        let r = null;
+        for (let t = 0; t < 2 && !r; t++) {   // โหลดรูปไม่ผ่าน ลองใหม่อีก 1 ครั้ง
+          try { r = await posterBlob(its[k], size); } catch (e) { if (t) bad.push(its[k].no); }
+        }
+        if (!r) continue;
+        zip.file(fname(its[k], tag), r.blob);
+        if (r.noPhoto) miss.push(its[k].no);
+      }
+      prog('กำลังรวมไฟล์ ZIP…');
+      // PNG บีบอัดอยู่แล้ว เก็บแบบไม่บีบซ้ำ เร็วกว่าและใช้หน่วยความจำน้อยกว่า
+      const blob = await zip.generateAsync({ type: 'blob', compression: 'STORE' }, mt => prog(`กำลังรวมไฟล์ ZIP… ${Math.round(mt.percent)}%`));
+      saveBlob(blob, `${tag}_ศิลปหัตถกรรม74_${new Date().toISOString().slice(0, 10)}.zip`);
+      return `เสร็จแล้ว ${its.length - bad.length} ภาพ` +
+        (miss.length ? `\nยังไม่มีรูป (เว้นกรอบว่าง): รายการที่ ${miss.join(', ')}` : '') +
+        (bad.length ? `\nสร้างไม่สำเร็จ: รายการที่ ${bad.join(', ')} (กดสร้างทีละรายการได้)` : '');
+    });
   }
   async function dlSummary(w, name) {
     const c = document.createElement('canvas'); c.width = w; c.height = Math.round(w * 9 / 16);
@@ -583,20 +614,16 @@
       catch (e) { alertMsg(e.message); }
       b.disabled = false; b.textContent = t;
     });
-    $('#pdfAll').onclick = async e => {
-      const btn = e.target; btn.disabled = true; const m = $('#pdfMsg'); const zip = new JSZip();
-      try {
-        const subs = subjects();
-        for (let k = 0; k < subs.length; k++) {
-          const r = await subjectPdf(subs[k], n => m.textContent = `กลุ่มสาระ ${k + 1}/${subs.length} (${subs[k]}) · ${n}`);
-          zip.file(r.name, r.blob);
-        }
-        m.textContent = 'กำลังรวมไฟล์…';
-        saveBlob(await zip.generateAsync({ type: 'blob' }), `รายงานการฝึกซ้อม_ทุกกลุ่มสาระ_${new Date().toISOString().slice(0, 10)}.zip`);
-        m.textContent = '✓ เสร็จแล้ว';
-      } catch (err) { m.textContent = ''; alertMsg(err.message); }
-      btn.disabled = false;
-    };
+    $('#pdfAll').onclick = () => runJob('กำลังสร้างรายงานการฝึกซ้อมทุกกลุ่มสาระ', async prog => {
+      const zip = new JSZip(); const subs = subjects();
+      for (let k = 0; k < subs.length; k++) {
+        const r = await subjectPdf(subs[k], n => prog(`กลุ่มสาระ ${k + 1}/${subs.length} (${subs[k]}) · ${n}`));
+        zip.file(r.name, r.blob);
+      }
+      prog('กำลังรวมไฟล์ ZIP…');
+      saveBlob(await zip.generateAsync({ type: 'blob', compression: 'STORE' }), `รายงานการฝึกซ้อม_ทุกกลุ่มสาระ_${new Date().toISOString().slice(0, 10)}.zip`);
+      return '✓ เสร็จแล้ว ' + subs.length + ' กลุ่มสาระ';
+    });
     $('#copyTrain').onclick = async () => {
       const miss = its.filter(i => trainN(i) < 2);
       const txt = `🏃 รายการที่ยังส่งรูปฝึกซ้อมไม่ครบ ${miss.length} รายการ (กำหนดส่ง 8 ธ.ค.69)\n` +
@@ -637,6 +664,6 @@
 
   window.addEventListener('online', flush);
   setInterval(() => { if (localQ.length) flush(); }, 30000);
-  setInterval(() => { if (!document.hidden && !busy && !state.item && !document.querySelector('.edit select:focus, input:focus')) load(true); }, 60000);
+  setInterval(() => { if (!document.hidden && !busy && !exporting && !state.item && !document.querySelector('.edit select:focus, input:focus')) load(true); }, 60000);
   refreshQueue().then(() => { load(); if (localQ.length) flush(); });
 })();
