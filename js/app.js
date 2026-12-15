@@ -408,18 +408,31 @@
   }
   function syncInfo() {
     try { const x = JSON.parse(D.config.syncLast || '{}'); if (!x.t) return '';
-      return `<br>ดึงอัตโนมัติล่าสุด ${new Date(x.t).toLocaleString('th-TH', { dateStyle: 'short', timeStyle: 'short' })} · อ่านผลได้ ${x.web} รายการ · เพิ่ม/แก้ ${x.added}${x.conflicts ? ' · <b>รอตัดสินใจ: ไม่ตรงกัน ' + x.conflicts + '</b>' : ''}${x.withdraws ? ' · <b>เสนอสละสิทธิ์ ' + x.withdraws + '</b>' : ''}${x.unmatched ? ' · จับคู่ไม่ได้ ' + x.unmatched : ''}`;
+      return `<br>ดึงอัตโนมัติล่าสุด ${new Date(x.t).toLocaleString('th-TH', { dateStyle: 'short', timeStyle: 'short' })} · อ่านผลได้ ${x.web} รายการ · เพิ่ม/แก้ ${x.added}${x.conflicts ? ' · <b>รอตัดสินใจ: ไม่ตรงกัน ' + x.conflicts + '</b>' : ''}${x.withdraws ? ' · <b>เสนอสละสิทธิ์ ' + x.withdraws + '</b>' : ''}${x.pending ? ' · ยังเปิดหน้าไม่ได้ ' + x.pending + ' (กำลังลองต่อ)' : ''}${x.unreadable ? ' · <b>เปิดไม่ได้ ' + x.unreadable + '</b>' : ''}${x.unmatched ? ' · จับคู่ไม่ได้ ' + x.unmatched : ''}`;
     } catch (e) { return ''; }
   }
   async function importPreview(text) {
     const m = $('#impMsg'); m.className = 'muted';
-    m.innerHTML = '<span class="spin"></span> กำลังอ่านผลจากเว็บเขต (เปิดหน้ารายกิจกรรมทีละรายการ อาจใช้เวลา 1–2 นาที)…';
-    let r;
-    try { r = await API.post({ a: 'importPreview', pw: admin, text }, 330000); }
-    catch (e) { m.className = 'msg err'; m.textContent = e.message + (text ? '' : ' — ลองคัดลอกตารางมาวางเองด้านล่าง'); return; }
+    // อ่านจนกว่าจะครบ: หน้าที่อ่านได้แล้วหลังบ้านจำไว้ รอบถัดไปลองเฉพาะหน้าที่ยังขาด
+    let r, round = 1, stop = false;
+    const show = t => { m.innerHTML = '<span class="spin"></span> ' + t + ' <button class="sm" id="impStop">หยุด</button>'; $('#impStop').onclick = () => { stop = true; $('#impStop').disabled = true; $('#impStop').textContent = 'กำลังหยุดหลังรอบนี้…'; }; };
+    show('กำลังอ่านผลจากเว็บเขต (เปิดหน้ารายกิจกรรมทีละรายการ อาจใช้เวลา 1–4 นาที)…');
+    for (;;) {
+      try { r = await API.post({ a: 'importPreview', pw: admin, text }, 330000); }
+      catch (e) {
+        if (stop) break;
+        if (round++ < 10) { show(`เชื่อมต่อหลังบ้านไม่สำเร็จ (${esc(e.message)}) กำลังลองใหม่ รอบที่ ${round}…`); continue; }
+        m.className = 'msg err'; m.textContent = e.message + (text ? '' : ' — ลองคัดลอกตารางมาวางเองด้านล่าง'); return;
+      }
+      if (r.done || stop || !(r.pending || []).length) break;
+      round++;
+      show(`อ่านได้แล้ว ${r.need - r.pending.length}/${r.need} รายการ · เว็บเขตตอบช้า กำลังลองหน้าที่เหลือ รอบที่ ${round}…`);
+    }
+    if (!r) { m.className = 'msg err'; m.textContent = 'หยุดแล้ว'; return; }
     m.textContent = '';
     const conflicts = r.conflicts || [], withdraws = r.withdraws || [];
-    const same = x => x.cur.result === x.result && String(x.cur.score || '') === String(x.score || '') &&
+    const num = (a, b) => { a = String(a || ''); b = String(b || ''); return a === b || (!isNaN(parseFloat(a)) && Math.abs(parseFloat(a) - parseFloat(b)) < 0.001); };
+    const same = x => x.cur.result === x.result && num(x.cur.score, x.score) &&
       (x.first ? String(x.cur.rank) === '1' : !(x.clearFirst && String(x.cur.rank) === '1'));
     const lab = x => esc(R.resultLabel(x)) + (x.score ? ' <small>' + esc(x.score) + '</small>' : '');
     const curLab = x => x.cur.result ? esc(R.resultLabel(x.cur)) + (x.cur.score ? ' ' + esc(x.cur.score) : '') : '—';
@@ -442,6 +455,8 @@
         <div class="tscroll"><table class="t imp"><thead><tr><th>รายการ</th><th>หน้ารายกิจกรรม</th><th>หน้าสรุป</th><th></th></tr></thead><tbody>${crow}</tbody></table></div>` : ''}
       ${withdraws.length ? `<h4>🚫 เสนอเป็นสละสิทธิ์ ${withdraws.length} รายการ (หน้ารายกิจกรรมไม่มีคะแนน) — ติ๊กรายการที่ยืนยัน</h4>
         <div class="tscroll"><table class="t imp"><thead><tr><th></th><th>รายการ</th><th>ผลเดิม</th></tr></thead><tbody>${wrow}</tbody></table></div>` : ''}
+      ${(r.pending || []).length ? `<h4>⏳ ยังเปิดหน้ารายกิจกรรมไม่ได้ ${r.pending.length} รายการ (ไม่เปลี่ยนผล · กดดึงผลอีกครั้งเพื่อลองต่อ)</h4><ul>${r.pending.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
+      ${(r.unreadable || []).length ? `<h4>❌ เปิดไม่ได้ ${r.unreadable.length} รายการ (ลองครบ 10 รอบแล้ว ตรวจและกรอกเอง)</h4><ul>${r.unreadable.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
       ${r.unmatched.length ? `<h4>จับคู่ไม่ได้ ${r.unmatched.length} รายการ (กรอกเอง)</h4><ul>${r.unmatched.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
       ${notOnWeb.length ? `<details><summary>ยังไม่พบในประกาศ ${notOnWeb.length} รายการ</summary><ul>${notOnWeb.map(i => `<li>${esc(i.no)} ${esc(i.name)}${i.result ? ' (' + esc(R.resultLabel(i)) + ')' : ''}</li>`).join('')}</ul></details>` : ''}
       <button class="primary" id="impGo">บันทึกรายการที่เลือก</button><div id="impGoMsg" class="msg"></div>`);
