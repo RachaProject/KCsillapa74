@@ -16,8 +16,8 @@ const CFG = {
   SHEET_PHOTOS: 'รูปรายงาน',
   ROOT_FOLDER: 'KCsillapa74 รูปรายงาน',
   TZ: 'Asia/Bangkok',
-  RESULTS: ['ทอง', 'เงิน', 'ทองแดง', 'เข้าร่วม'],
-  WITHDRAWN: 'สละสิทธิ์',   // ไม่ได้ไปแข่ง: ไม่นับในยอดส่งแข่งขัน
+  RESULTS: ['ทอง', 'เงิน', 'ทองแดง', 'เข้าร่วม', 'สละสิทธิ์'],
+  WITHDRAWN: 'สละสิทธิ์',   // ใส่ในช่องผล = ไม่ได้ไปแข่ง ไม่นับในยอดส่งแข่งขัน
   AI_PER_RUN: 6,           // ตรวจรูปสูงสุดกี่รูปต่อรอบ (รอบละ 5 นาที)
   AI_MAX_TRIES: 5,         // ลองตรวจไม่สำเร็จเกินนี้ -> "ตรวจไม่ได้" ให้แอดมินดูเอง
   MAX_UPLOAD_B64: 30 * 1024 * 1024,
@@ -25,6 +25,10 @@ const CFG = {
   SMALL_TEAM: 3, MIN_RATIO: 0.7,
   // หน้าประกาศผลของเขต (สรุปเหรียญรางวัลของโรงเรียน)
   RESULTS_URL: 'https://mskyt.ssk.in.th/sm74/yt/p_list.php?scid=153',
+  // หน้ารายชื่อกิจกรรมแต่ละกลุ่มสาระ (grp=1,2,...) และหน้าผลรายกิจกรรม (act=รหัส)
+  ACT_LIST_URL: 'https://mskyt.ssk.in.th/sm74/yt/p_act2.php?grp=',
+  ACT_PAGE_URL: 'https://mskyt.ssk.in.th/sm74/yt/p_list2.php?act=',
+  ACT_GROUPS: 20,          // ลองเปิดกลุ่มสาระ 1-20 (กลุ่มที่ไม่มีจะข้ามเอง)
   // กำหนดส่งรูปฝึกซ้อม (สิ้นวัน)
   TRAIN_DUE: '2026-12-08T23:59:59+07:00',
 };
@@ -66,7 +70,7 @@ function setup() {
   }
   header_(sh, ITEM_COLS.length);
   const n = Math.max(sh.getMaxRows() - 1, 1);
-  sh.getRange(2, 9, n, 1).setDataValidation(SpreadsheetApp.newDataValidation().requireValueInList(CFG.RESULTS.concat([CFG.WITHDRAWN]), true).setAllowInvalid(false).build());
+  sh.getRange(2, 9, n, 1).setDataValidation(SpreadsheetApp.newDataValidation().requireValueInList(CFG.RESULTS, true).setAllowInvalid(false).build());
   sh.getRange(2, 10, n, 1).clearDataValidations();   // อันดับ: ใส่ตัวเลขได้ทุกค่า
 
   let ph = ss.getSheetByName(CFG.SHEET_PHOTOS);
@@ -117,7 +121,7 @@ function doPost(e) {
     switch (b.a) {
       case 'upload': return json_(upload_(b));
       case 'uploadOrig': return json_(uploadOrig_(b));
-      case 'login': return json_({ ok: isAdmin_(b.pw) });
+      case 'login': { const ok = isAdmin_(b.pw); if (!ok) Utilities.sleep(800); return json_({ ok: ok }); }
     }
     if (!isAdmin_(b.pw)) { Utilities.sleep(800); return json_({ error: 'รหัสผ่านแอดมินไม่ถูกต้อง' }); }
     switch (b.a) {
@@ -134,14 +138,15 @@ function doPost(e) {
 /* ---------- อ่านข้อมูล ---------- */
 
 function publicData_() {
-  const all_ = readItems_();
-  const items = all_.filter(i => i.result !== CFG.WITHDRAWN).map(i => ({
+  const allItems = readItems_();
+  const out = new Set(allItems.filter(i => i.result === CFG.WITHDRAWN).map(i => i.id));   // สละสิทธิ์ ไม่ส่งไปหน้าเว็บ
+  const withdrawn = allItems.filter(i => out.has(i.id)).map(i => ({ id: i.id, no: i.no, name: i.name, subject: i.subject }));
+  const items = allItems.filter(i => !out.has(i.id)).map(i => ({
     id: i.id, no: i.no, name: i.name, subject: i.subject, date: i.date, venue: i.venue,
     students: i.students, teachers: i.teachers, result: i.result, rank: i.rank, score: i.score,
   }));
-  const withdrawn = all_.filter(i => i.result === CFG.WITHDRAWN).map(i => ({ id: i.id, no: i.no, name: i.name, subject: i.subject }));
   const photos = {}, train = {};
-  const all = readPhotos_();
+  const all = readPhotos_().filter(p => !out.has(p.itemId));
   all.forEach(p => {
     if (p.kind === KIND.OLD) return;
     if (p.kind === KIND.TRAIN) {
@@ -196,6 +201,7 @@ function assetData_(name) {
 function upload_(b) {
   const item = readItems_().find(i => i.id === b.itemId);
   if (!item) throw new Error('ไม่พบรายการแข่งขัน');
+  if (item.result === CFG.WITHDRAWN) throw new Error('รายการนี้สละสิทธิ์แล้ว ส่งรูปไม่ได้');
   if (!b.b64 || b.b64.length > CFG.MAX_UPLOAD_B64) throw new Error('ไฟล์รูปไม่ถูกต้องหรือใหญ่เกินไป');
   const photoId = b.clientId || Utilities.getUuid();
   // ส่งซ้ำ (เน็ตหลุดตอนรอคำตอบ) -> คืนค่าเดิม ไม่สร้างรูปซ้ำ
@@ -247,9 +253,8 @@ function setResult_(b) {
   const ids = sh.getRange(2, 1, sh.getLastRow() - 1, 1).getValues().map(r => String(r[0]));
   const i = ids.indexOf(b.itemId);
   if (i < 0) throw new Error('ไม่พบรายการ');
-  if (b.result && CFG.RESULTS.indexOf(b.result) < 0 && b.result !== CFG.WITHDRAWN) throw new Error('ผลไม่ถูกต้อง');
-  const rank = b.result === CFG.WITHDRAWN ? '' : String(b.rank || '').trim();
-  if (b.result === CFG.WITHDRAWN) b.score = '';
+  if (b.result && CFG.RESULTS.indexOf(b.result) < 0) throw new Error('ผลไม่ถูกต้อง');
+  const rank = String(b.rank || '').trim();
   if (rank && !/^\d{1,3}$/.test(rank)) throw new Error('อันดับต้องเป็นตัวเลข');
   sh.getRange(i + 2, 9, 1, 3).setValues([[b.result || '', rank, b.score || '']]);
   return { ok: true };
@@ -301,6 +306,7 @@ function parseResults_(src) {
     if (/ชนะเลิศ/.test(note) && !/รอง/.test(note)) cur.first = true;
   });
   out.forEach(o => {
+    o.medal = medalOf_(o.medal) || o.medal;   // "ทอง (1)" -> "ทอง"
     if (CFG.RESULTS.indexOf(o.medal) < 0) {
       const s = parseFloat(o.score);
       o.medal = isNaN(s) ? '' : s >= 80 ? 'ทอง' : s >= 70 ? 'เงิน' : s >= 60 ? 'ทองแดง' : 'เข้าร่วม';
@@ -328,7 +334,7 @@ function matchResults_(res, items) {
     const rs = r.students.map(normPerson_), rn = normItem_(r.name), rl = level_(r.name);
     let best = null, bestScore = 0;
     items.forEach(it => {
-      if (used[it.id]) return;
+      if (used[it.id] || it.result === CFG.WITHDRAWN) return;   // สละสิทธิ์: ไม่จับคู่กับผลบนเว็บ
       const ov = it.students.map(normPerson_).filter(x => rs.indexOf(x) >= 0).length;
       const d = dice_(rn, normItem_(it.name));
       const sameLv = !rl || !level_(it.name) || rl === level_(it.name);
@@ -346,146 +352,17 @@ function matchResults_(res, items) {
   return { matches: matches, unmatched: unmatched };
 }
 
-/* ---------- หน้ารายกิจกรรมของเขต (p_list2.php?act=..) บอกรางวัล + อันดับ "(n)" + คะแนน + หมายเหตุ ของทุกโรงเรียน ----------
- * ใช้เป็นแหล่งหลัก หน้าสรุปของโรงเรียน (RESULTS_URL) ใช้ประกอบ ถ้าสองหน้าไม่ตรงกันให้แอดมินเลือก
- * อ่านหลายรอบได้: หน้าที่อ่านแล้วจำไว้ในแคช 30 นาที รอบถัดไปเปิดเฉพาะหน้าที่ยังไม่ได้ (เว็บเขตช้า/ล่มบ่อย) */
-const SITE_BASE_ = () => CFG.RESULTS_URL.replace(/[^/]*$/, '');
-const SCHOOL_KEY_ = () => CFG.SCHOOL.replace(/^โรงเรียน/, '');
-const MAX_TRIES_ = 10;
-
-function cells_(html) {
-  const strip = s => s.replace(/<[^>]*>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim();
-  return (html.replace(/<!--[\s\S]*?-->/g, '').match(/<tr[\s\S]*?<\/tr>/gi) || [])
-    .map(tr => (tr.match(/<t[dh][\s\S]*?<\/t[dh]>/gi) || []).map(strip));
-}
-
-/** รายชื่อกิจกรรมทั้งหมดบนเว็บเขต [{code,name}] (แคช 6 ชม.) */
-function siteActs_() {
-  const cache = CacheService.getScriptCache();
-  const hit = cache.get('imp_acts'); if (hit) return JSON.parse(hit);
-  const base = SITE_BASE_(), reqs = [];
-  for (let g = 1; g <= 20; g++) reqs.push({ url: base + 'p_act2.php?grp=' + String(g).padStart(2, '0'), muteHttpExceptions: true });
-  const acts = [], seen = {}; let ok = 0;
-  UrlFetchApp.fetchAll(reqs).forEach(r => {
-    if (r.getResponseCode() !== 200) return; ok++;
-    const html = r.getContentText('UTF-8');
-    (html.match(/<a[^>]+p_list2\.php\?act=([\w-]+)[^>]*>([\s\S]*?)<\/a>/gi) || []).forEach(a => {
-      const m = a.match(/act=([\w-]+)[^>]*>([\s\S]*?)<\/a>/i);
-      const name = m[2].replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
-      if (!seen[m[1]] && name) { seen[m[1]] = 1; acts.push({ code: m[1], name: name }); }
-    });
-  });
-  const out = { acts: acts, complete: ok === reqs.length };
-  if (acts.length && out.complete) cache.put('imp_acts', JSON.stringify(out), 21600);
-  return out;
-}
-
-/** อ่านผลของโรงเรียนเราจากหน้ารายกิจกรรม -> {announced, found, medal, rank, score, first} */
-function parseActPage_(html) {
-  const rows = cells_(html);
-  const head = rows.find(c => c.some(x => /รางวัล/.test(x)) && c.some(x => /คะแนน/.test(x)));
-  const f = re => head ? head.findIndex(x => re.test(x)) : -1;
-  const cAw = f(/รางวัล/) >= 0 ? f(/รางวัล/) : 1, cSc = f(/โรงเรียน/) >= 0 ? f(/โรงเรียน/) : 2, cScore = f(/คะแนน/) >= 0 ? f(/คะแนน/) : 7, cNote = f(/หมายเหตุ/) >= 0 ? f(/หมายเหตุ/) : 8;
-  const data = rows.filter(c => c !== head && c.length > cScore);
-  const announced = data.some(c => parseFloat(c[cScore]) > 0);
-  const ours = data.filter(c => (c[cSc] || '').indexOf(SCHOOL_KEY_()) >= 0);
-  if (!ours.length) return { announced: announced, found: false };
-  const main = ours.find(c => c[cAw]) || ours[0];
-  const aw = String(main[cAw] || ''), m = aw.match(/\((\d+)\)/);
-  const score = (ours.map(c => c[cScore]).find(x => parseFloat(x) > 0) || '');
-  const medal = (aw.match(/ทองแดง|ทอง|เงิน|เข้าร่วม/) || [''])[0];
-  const first = ours.some(c => /ชนะเลิศ/.test(c[cNote] || '') && !/รอง/.test(c[cNote] || ''));
-  return { announced: announced, found: true, medal: medal, place: m ? Number(m[1]) : 0, score: score, first: first };
-}
-
-/** จับคู่รายการของเรากับกิจกรรมบนเว็บเขตด้วยชื่อ + ช่วงชั้น */
-function matchAct_(it, acts) {
-  const n = normItem_(it.name), lv = level_(it.name);
-  let best = null, bs = 0;
-  acts.forEach(a => {
-    const alv = level_(a.name);
-    if (lv && alv && lv !== alv) return;
-    const d = dice_(n, normItem_(a.name));
-    if (d > bs) { bs = d; best = a; }
-  });
-  return bs >= 0.72 ? best : null;
-}
-
-const resOf_ = x => ({ result: x.result, rank: x.rank, first: x.first, score: x.score, clearFirst: x.clearFirst });
-const sameRes_ = (a, b) => a.result === b.result && !!a.first === !!b.first && (!a.score || !b.score || Math.abs(parseFloat(a.score) - parseFloat(b.score)) < 0.001);
-
-/** อ่านผลทั้งหมด (หลายรอบได้) คืนค่าแบบเดียวกับที่หน้าเว็บใช้ */
-function collectResults_(text) {
-  const items = readItems_().filter(i => i.result !== CFG.WITHDRAWN);
-  // 1) หน้าสรุปของโรงเรียน (หรือข้อความที่วาง)
-  let sum = [], sumErr = '';
-  try { sum = parseResults_(text && String(text).trim() ? String(text) : fetchResultsHtml_()); } catch (e) { sumErr = e.message; }
-  const sm = matchResults_(sum, items);
-  const sumBy = {}; sm.matches.forEach(x => sumBy[x.itemId] = x);
-  const mk = (it, r, extra) => Object.assign({ itemId: it.id, no: it.no, name: it.name, webName: r.webName || it.name,
-    result: r.result, rank: r.rank, first: !!r.first, score: r.score || '', clearFirst: !r.first && String(it.rank) === '1',
-    cur: { result: it.result, rank: it.rank, score: it.score } }, extra || {});
-  if (text && String(text).trim()) {   // วางข้อความเอง: ใช้หน้าสรุปอย่างเดียว
-    return { matches: sm.matches.map(x => mk(items.find(i => i.id === x.itemId), { webName: x.webName, result: x.result, rank: x.rank, first: x.first, score: x.score })),
-      conflicts: [], withdraws: [], pending: [], unreadable: [], unmatched: sm.unmatched, total: sum.length, done: true, need: 0 };
+function importPreview_(b) {
+  if (b.text && String(b.text).trim()) {   // วางตารางเอง: ใช้เฉพาะข้อมูลที่วาง
+    const res = parseResults_(String(b.text));
+    if (!res.length) throw new Error('อ่านตารางผลจากข้อความที่วางไม่ได้');
+    const m = matchResults_(res, readItems_());
+    return { matches: m.matches, conflicts: [], withdraws: [], unmatched: m.unmatched, pending: [], unreadable: [], total: res.length, need: res.length, done: true };
   }
-  // 2) หน้ารายกิจกรรม
-  const site = siteActs_();
-  const cache = CacheService.getScriptCache();
-  const plan = items.map(it => ({ it: it, act: site.acts.length ? matchAct_(it, site.acts) : null }));
-  const want = plan.filter(p => p.act);
-  const keys = want.map(p => 'imp_r_' + p.act.code);
-  const got = cache.getAll(keys.concat(want.map(p => 'imp_t_' + p.act.code)));
-  const todo = want.filter(p => !got['imp_r_' + p.act.code] && Number(got['imp_t_' + p.act.code] || 0) < MAX_TRIES_);
-  const t0 = Date.now();
-  for (let i = 0; i < todo.length && Date.now() - t0 < 200000; i += 20) {
-    const chunk = todo.slice(i, i + 20);
-    let resp = [];
-    try { resp = UrlFetchApp.fetchAll(chunk.map(p => ({ url: SITE_BASE_() + 'p_list2.php?act=' + p.act.code, muteHttpExceptions: true }))); } catch (e) { resp = []; }
-    chunk.forEach((p, k) => {
-      const r = resp[k];
-      if (r && r.getResponseCode() === 200 && /<tr/i.test(r.getContentText('UTF-8'))) {
-        const v = JSON.stringify(parseActPage_(r.getContentText('UTF-8')));
-        got['imp_r_' + p.act.code] = v; cache.put('imp_r_' + p.act.code, v, 1800);
-      } else {
-        const t = Number(got['imp_t_' + p.act.code] || 0) + 1;
-        got['imp_t_' + p.act.code] = String(t); cache.put('imp_t_' + p.act.code, String(t), 1800);
-      }
-    });
-  }
-  const out = { matches: [], conflicts: [], withdraws: [], pending: [], unreadable: [], unmatched: sm.unmatched.slice(),
-    total: 0, acts: site.acts.length, actsComplete: site.complete, need: want.length };
-  plan.forEach(p => {
-    const it = p.it, s = sumBy[it.id];
-    const sres = s ? { webName: s.webName, result: s.result, rank: s.rank, first: s.first, score: s.score } : null;
-    const raw = p.act && got['imp_r_' + p.act.code];
-    if (!raw) {
-      if (p.act) (Number(got['imp_t_' + p.act.code] || 0) >= MAX_TRIES_ ? out.unreadable : out.pending).push(it.no + ' ' + it.name);
-      if (sres) out.matches.push(mk(it, sres, { sumOnly: true }));   // ยังไม่มีหน้ารายกิจกรรม ใช้หน้าสรุปไปก่อน
-      return;
-    }
-    const a = JSON.parse(raw);
-    if (!a.announced) { if (sres) out.matches.push(mk(it, sres, { sumOnly: true })); return; }
-    if (!a.found || !(parseFloat(a.score) > 0)) {   // ประกาศแล้ว แต่โรงเรียนเราไม่มีคะแนน = น่าจะไม่ได้ไปแข่ง
-      if (it.result !== CFG.WITHDRAWN) out.withdraws.push(mk(it, { webName: p.act.name, result: CFG.WITHDRAWN, rank: '', first: false, score: '' }, { clearFirst: String(it.rank) === '1' }));
-      return;
-    }
-    const medal = CFG.RESULTS.indexOf(a.medal) >= 0 ? a.medal : (parseFloat(a.score) >= 80 ? 'ทอง' : parseFloat(a.score) >= 70 ? 'เงิน' : parseFloat(a.score) >= 60 ? 'ทองแดง' : 'เข้าร่วม');
-    const ares = { webName: p.act.name, result: medal, first: a.first, score: a.score, rank: a.first ? '1' : (a.place > 1 ? String(a.place) : '') };
-    out.total++;
-    if (sres && !sameRes_(ares, sres)) {
-      const c = mk(it, ares); c.alt = resOf_(mk(it, sres)); out.conflicts.push(c);
-    } else out.matches.push(mk(it, ares));
-  });
-  out.total += out.matches.filter(x => x.sumOnly).length;
-  out.done = !out.pending.length;
-  if (sumErr && !out.total) throw new Error(sumErr);
-  return out;
+  return collectResults_();
 }
 
-function importPreview_(b) { return collectResults_(b.text); }
-
-/** บันทึกผลที่แอดมินยืนยัน: [{itemId,result,rank,score,first,clearFirst}] */
+/** บันทึกผลที่แอดมินยืนยัน: [{itemId,result,rank,score}] */
 function importApply_(b) {
   const sh = sheet_(CFG.SHEET_ITEMS);
   const last = sh.getLastRow();
@@ -494,11 +371,11 @@ function importApply_(b) {
   let n = 0;
   (b.list || []).forEach(x => {
     const i = idx[x.itemId];
-    if (i === undefined || (CFG.RESULTS.indexOf(x.result) < 0 && x.result !== CFG.WITHDRAWN)) return;
+    if (i === undefined || CFG.RESULTS.indexOf(x.result) < 0) return;
     vals[i][8] = x.result;
     if (x.result === CFG.WITHDRAWN) { vals[i][9] = ''; vals[i][10] = ''; n++; return; }
     if (x.rank) vals[i][9] = String(x.rank);
-    else if ((x.clearFirst || x.first === false) && String(vals[i][9]) === '1') vals[i][9] = '';   // เขตเอาชนะเลิศออก
+    else if (x.clearFirst && String(vals[i][9]) === '1') vals[i][9] = '';   // ทั้งหน้าสรุปและหน้ารายกิจกรรมไม่มีชนะเลิศ
     if (x.score) vals[i][10] = String(x.score);
     n++;
   });
@@ -506,27 +383,255 @@ function importApply_(b) {
   return { ok: true, saved: n };
 }
 
-/** ดึงอัตโนมัติ: บันทึกเฉพาะรายการที่ไม่มีข้อขัดแย้ง (ไม่ตรงกัน/สละสิทธิ์ ให้แอดมินตัดสินใจในหน้าเว็บ) */
+/** ดึงอัตโนมัติ: บันทึกเฉพาะรายการที่ชัดเจน (เหรียญ คะแนน ชนะเลิศ เข้าร่วม)
+ *  ไม่บันทึกเอง: รายการที่ควรเป็น "สละสิทธิ์" และรายการที่หน้าสรุปกับหน้ารายกิจกรรมไม่ตรงกัน (รอแอดมินตัดสินใจ)
+ *  รายการที่แอดมินตั้ง "สละสิทธิ์" เอง ระบบไม่แตะ
+ *  หน้าไหนเปิดไม่สำเร็จ ไม่เปลี่ยนผลรายการนั้น และตั้งรอบเสริมอีก 1 นาทีมาลองต่อจนครบ */
 function syncResults() {
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(10000)) return;
+  let r;
   try {
-    const r = collectResults_('');
-    const diff = r.matches.filter(x => x.cur.result !== x.result || (x.score && String(x.cur.score) !== String(x.score)) ||
-      (x.first && String(x.cur.rank) !== '1') || (x.clearFirst && String(x.cur.rank) === '1') ||
-      (x.rank && x.rank !== '1' && String(x.cur.rank) !== x.rank && !x.cur.rank));
+    r = collectResults_();
+    const diff = r.matches.filter(changed_);
     if (diff.length) importApply_({ list: diff });
-    PropertiesService.getScriptProperties().setProperty('SYNC_LAST', JSON.stringify({ t: new Date().toISOString(), acts: r.acts, web: r.total,
-      added: diff.length, conflicts: r.conflicts.length, withdraws: r.withdraws.length, pending: r.pending.length, unreadable: r.unreadable.length, unmatched: r.unmatched.length }));
+    PropertiesService.getScriptProperties().setProperty('SYNC_LAST', JSON.stringify({ t: new Date().toISOString(), web: r.total, added: diff.length,
+      unmatched: r.unmatched.length, conflicts: r.conflicts.length, withdraws: r.withdraws.length, pending: r.pending.length, unreadable: r.unreadable.length, acts: r.acts }));
+    Logger.log('รายการ %s เพิ่ม/แก้ %s ไม่ตรงกัน %s เสนอสละสิทธิ์ %s รอเปิดหน้า %s เปิดไม่ได้ %s จับคู่ไม่ได้ %s',
+      r.total, diff.length, r.conflicts.length, r.withdraws.length, r.pending.length, r.unreadable.length, r.unmatched.length);
   } finally { lock.releaseLock(); }
+  clearFollow_();
+  if (r && !r.done) ScriptApp.newTrigger('syncResultsFollow').timeBased().after(60 * 1000).create();   // ยังไม่ครบ: ลองต่ออีก 1 นาที
 }
+function syncResultsFollow() { syncResults(); }
+function clearFollow_() {
+  ScriptApp.getProjectTriggers().filter(t => t.getHandlerFunction() === 'syncResultsFollow').forEach(t => ScriptApp.deleteTrigger(t));
+}
+const sameScore_ = (a, b) => {
+  a = String(a == null ? '' : a).trim(); b = String(b == null ? '' : b).trim();
+  if (a === b) return true;
+  const x = parseFloat(a), y = parseFloat(b);
+  return !isNaN(x) && !isNaN(y) && Math.abs(x - y) < 0.001;   // 89.50 = 89.5
+};
+const changed_ = x => x.cur.result !== x.result || (x.score && !sameScore_(x.cur.score, x.score)) ||
+  (x.first && String(x.cur.rank) !== '1') || (x.clearFirst && String(x.cur.rank) === '1');
+
+/* ---------- หน้ารายกิจกรรมของเขต ---------- */
+
+const SCHOOL_KEY_ = () => CFG.SCHOOL.replace(/^โรงเรียน/, '').replace(/\s+/g, '');
+const stripHtml_ = s => String(s).replace(/<br\s*\/?>/gi, ' ').replace(/<[^>]*>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim();
+const isPerson_ = s => /^(เด็กชาย|เด็กหญิง|ด\.ช\.|ด\.ญ\.|นางสาว|น\.ส\.|นาย|นาง)/.test(s);
+const samePerson_ = (a, b) => { const x = normPerson_(a), y = normPerson_(b); return x === y || dice_(x, y) >= 0.8; };   // ทนสะกดต่างเล็กน้อย (สอนชี/สอนซี)
+/** "ทอง (1)" "ทอง " -> "ทอง" (ตรวจ ทองแดง ก่อน ทอง) */
+const medalOf_ = s => { const m = String(s || '').trim().match(/^(ทองแดง|ทอง|เงิน|เข้าร่วม)/); return m ? m[1] : ''; };
+const RETRY_GIVEUP = 10;   // หน้าไหนเปิดไม่ได้ครบ 10 รอบ เลิกลอง แจ้งแอดมิน
+
+/** เปิดหลายหน้าให้สำเร็จภายในเวลาที่เหลือ: ทีละ 5 หน้า ที่ไม่สำเร็จลองใหม่ทีละหน้า เว้นระยะ 2-4-8 วินาที
+ *  ok(html) ตัดสินว่าได้หน้าที่ถูกต้อง  คืน { got: {url: html}, failed: [url] } */
+function fetchUntil_(urls, deadline, ok) {
+  const got = {}; let left = urls.slice();
+  for (let i = 0; i < left.length && Date.now() < deadline; i += 5) {
+    const part = left.slice(i, i + 5);
+    let rs = [];
+    try { rs = UrlFetchApp.fetchAll(part.map(u => ({ url: u, muteHttpExceptions: true, followRedirects: true }))); } catch (e) { rs = []; }
+    part.forEach((u, k) => {
+      const r = rs[k];
+      const h = r && r.getResponseCode() === 200 ? r.getContentText('UTF-8') : null;
+      if (h && ok(h, u)) got[u] = h;
+    });
+  }
+  left = urls.filter(u => !(u in got));
+  let wait = 2000;
+  while (left.length && Date.now() + wait < deadline) {
+    Utilities.sleep(wait); wait = Math.min(wait * 2, 16000);
+    left.forEach(u => {
+      if (Date.now() >= deadline) return;
+      try {
+        const r = UrlFetchApp.fetch(u, { muteHttpExceptions: true, followRedirects: true });
+        const h = r.getResponseCode() === 200 ? r.getContentText('UTF-8') : null;
+        if (h && ok(h, u)) got[u] = h;
+      } catch (e) { }
+    });
+    left = left.filter(u => !(u in got));
+  }
+  return { got: got, failed: left };
+}
+
+/** รายชื่อกิจกรรมทั้งหมด [{code, name}] จากหน้ากลุ่มสาระ
+ *  จำไว้ 6 ชม. เฉพาะเมื่ออ่านได้ครบทุกกลุ่ม (กลุ่มที่เคยมีกิจกรรม แต่รอบนี้อ่านได้ 0 = อ่านไม่สำเร็จ ลองใหม่) */
+function actList_(deadline) {
+  const cache = CacheService.getScriptCache(), props = PropertiesService.getScriptProperties();
+  const hit = cache.get('ACT_LIST_V3'); if (hit) { const l = JSON.parse(hit); return { list: l, complete: true }; }
+  let seenMax = Number(props.getProperty('ACT_GROUP_MAX')) || 14;   // กลุ่มสาระเลขสูงสุดที่มีกิจกรรม (เว็บเขตปี 2569 มี 14 กลุ่ม)
+  const urls = []; for (let g = 1; g <= CFG.ACT_GROUPS; g++) urls.push(CFG.ACT_LIST_URL + g);
+  const gOf = u => Number(u.split('grp=')[1]);
+  const linksOf = h => { const out = [], re = /<a[^>]+href=["']?[^"'>]*p_list2\.php\?act=([\w-]+)[^>]*>([\s\S]*?)<\/a>/gi; let m;
+    while ((m = re.exec(h))) { const name = stripHtml_(m[2]); if (name) out.push({ code: m[1], name: name }); } return out; };
+  const pageOk = (h, u) => /<\/html>/i.test(h) && (gOf(u) > seenMax || linksOf(h).length > 0);
+  let f = fetchUntil_(urls, deadline, pageOk);
+  // กลุ่มที่อยู่ก่อนกลุ่มสุดท้ายที่มีกิจกรรม แต่อ่านได้ 0 = หน้าโหลดไม่ครบ ลองใหม่ (กลุ่มสาระเรียงต่อกัน 1, 2, 3, ...)
+  const lastWith = () => urls.reduce((m, u) => f.got[u] && linksOf(f.got[u]).length ? Math.max(m, gOf(u)) : m, 0);
+  seenMax = Math.max(seenMax, lastWith());
+  const gaps = urls.filter(u => gOf(u) <= seenMax && !(f.got[u] && linksOf(f.got[u]).length));
+  if (gaps.length) {
+    const g2 = fetchUntil_(gaps, deadline, pageOk);
+    Object.keys(g2.got).forEach(u => f.got[u] = g2.got[u]);
+  }
+  const seen = {}, list = [];
+  urls.forEach(u => { if (f.got[u]) linksOf(f.got[u]).forEach(a => { if (!seen[a.code]) { seen[a.code] = 1; list.push(a); } }); });
+  const missing = urls.filter(u => gOf(u) <= seenMax && !(f.got[u] && linksOf(f.got[u]).length));
+  const complete = !missing.length && list.length > 0;
+  if (complete) {
+    try { cache.put('ACT_LIST_V3', JSON.stringify(list), 21600); } catch (e) { }
+    props.setProperty('ACT_GROUP_MAX', String(seenMax));
+    props.setProperty('ACT_COUNT', String(list.length));
+  }
+  return { list: list, complete: complete };
+}
+
+/** อ่านหน้าผลรายกิจกรรม -> { announced, entries:[{school, medal, score, first, students:[]}] } หรือ null ถ้าไม่ใช่หน้าผล */
+function parseActPage_(html) {
+  const rows = [];
+  (String(html).replace(/<!--[\s\S]*?-->/g, '').match(/<tr[\s\S]*?<\/tr>/gi) || []).forEach(tr => {
+    rows.push((tr.match(/<t[dh][\s\S]*?<\/t[dh]>/gi) || []).map(stripHtml_));
+  });
+  const hi = rows.findIndex(c => c.some(x => /^โรงเรียน/.test(x)) && c.some(x => /คะแนน/.test(x)));
+  if (hi < 0) return null;
+  const head = rows[hi], f = re => head.findIndex(x => re.test(x));
+  const col = { medal: f(/รางวัล|เหรียญ/), school: f(/^โรงเรียน/), student: f(/ผู้เข้าแข่งขัน/), score: f(/คะแนน/), note: f(/หมายเหตุ/) };
+  const g = (c, k) => col[k] >= 0 ? String(c[col[k]] || '').trim() : '';
+  const entries = []; let announced = false;
+  rows.slice(hi + 1).forEach(c => {
+    if (c.length >= head.length && g(c, 'school')) {   // แถวใหม่ (ทีม/คนใหม่)
+      const sc = parseFloat(g(c, 'score'));
+      if (!isNaN(sc)) announced = true;
+      entries.push({ school: g(c, 'school'), medal: medalOf_(g(c, 'medal')), score: isNaN(sc) ? '' : g(c, 'score'),
+        first: /ชนะเลิศ/.test(g(c, 'note')) && !/รอง/.test(g(c, 'note')), students: g(c, 'student') ? [g(c, 'student')] : [] });
+    } else if (entries.length) {   // แถวต่อของทีม (เซลล์รวมแถว): เก็บชื่อนักเรียนคนแรกในแถว
+      const st = c.length >= head.length ? g(c, 'student') : (c.find(isPerson_) || '');
+      if (st) entries[entries.length - 1].students.push(st);
+    }
+  });
+  return { announced: announced, entries: entries };
+}
+
+/** เปิดหน้ารายกิจกรรมตามรหัส (จำหน้าที่อ่านสำเร็จไว้ 30 นาที) คืน { pages: {code: parsed}, failed: [code], gaveUp: [code] } */
+function actPages_(codes, deadline) {
+  const cache = CacheService.getScriptCache(), pages = {};
+  let need = [];
+  codes.forEach(c => { const h = cache.get('ACTP_' + c); if (h) pages[c] = JSON.parse(h); else need.push(c); });
+  const f = fetchUntil_(need.map(c => CFG.ACT_PAGE_URL + c), deadline, h => !!parseActPage_(h));
+  need.forEach(c => {
+    const h = f.got[CFG.ACT_PAGE_URL + c]; if (!h) return;
+    pages[c] = parseActPage_(h);
+    try { cache.put('ACTP_' + c, JSON.stringify(pages[c]), 1800); cache.remove('ACTF_' + c); } catch (e) { }
+  });
+  const failed = [], gaveUp = [];
+  need.filter(c => !pages[c]).forEach(c => {
+    const n = (Number(cache.get('ACTF_' + c)) || 0) + 1;
+    try { cache.put('ACTF_' + c, String(n), 21600); } catch (e) { }
+    (n >= RETRY_GIVEUP ? gaveUp : failed).push(c);
+  });
+  return { pages: pages, failed: failed, gaveUp: gaveUp };
+}
+
+/** หาแถวของโรงเรียนเราในหน้ากิจกรรม: ถ้ามีหลายทีม เลือกทีมที่ชื่อนักเรียนตรงที่สุด */
+function ourEntry_(page, item) {
+  const key = SCHOOL_KEY_();
+  const mine = page.entries.filter(e => e.school.replace(/\s+/g, '').indexOf(key) >= 0);
+  if (!mine.length) return null;
+  const ov = e => e.students.filter(s => item.students.some(t => samePerson_(s, t))).length;
+  let best = mine[0], bo = ov(best);
+  mine.forEach(e => { const o = ov(e); if (o > bo) { best = e; bo = o; } });
+  // ทีม: เว็บเขตแยกสมาชิกเป็นแถวละคน (คะแนน/เหรียญเดียวกัน) รวมชนะเลิศจากทุกแถวของทีมเดียวกัน
+  const team = mine.filter(e => e.medal === best.medal && e.score === best.score);
+  const teamOv = team.reduce((n, e) => n + ov(e), 0);
+  const e = Object.assign({}, best, { first: team.some(x => x.first), students: [].concat.apply([], team.map(x => x.students)) });
+  if (teamOv === 0 && mine.length > team.length) return null;   // หลายทีม แต่ไม่มีชื่อตรงเลย ไม่เดา
+  if (teamOv === 0 && item.students.length && e.students.length) return { weak: true, e: e };   // อาจเป็นกิจกรรมผิด (ชาย/หญิง) ลองคู่อื่นก่อน
+  return { e: e };
+}
+
+/** รวมผลจากหน้าสรุป + หน้ารายกิจกรรม (ใช้เวลาไม่เกิน ~4 นาทีครึ่ง) */
+function collectResults_() {
+  const deadline = Date.now() + 270000;
+  const items = readItems_().filter(i => i.result !== CFG.WITHDRAWN);   // สละสิทธิ์ที่แอดมินตั้งเอง: ไม่แตะ
+  // 1) หน้าสรุปของโรงเรียน (ใช้ประกอบ)
+  let sumRes = [];
+  try { sumRes = parseResults_(fetchResultsHtml_()); } catch (e) { Logger.log('หน้าสรุป: ' + e.message); }
+  const sm = matchResults_(sumRes, items), sumBy = {};
+  sm.matches.forEach(x => sumBy[x.itemId] = x);
+  // 2) จับคู่รายการของเรากับรหัสกิจกรรม
+  const al = actList_(deadline), acts = al.list;
+  const cands = {};
+  items.forEach(it => {
+    const lv = level_(it.name), names = [normItem_(it.name)];
+    if (sumBy[it.id]) names.unshift(normItem_(sumBy[it.id].webName));
+    cands[it.id] = acts.map(a => {
+      const an = normItem_(a.name), alv = level_(a.name);
+      if (lv && alv && lv !== alv) return null;
+      const d = Math.max.apply(null, names.map(n => dice_(n, an)));
+      return d >= 0.6 ? { code: a.code, name: a.name, d: d } : null;
+    }).filter(Boolean).sort((x, y) => y.d - x.d).slice(0, 3);
+  });
+  // 3) เปิดหน้ารายกิจกรรม (คู่ที่คล้ายที่สุดก่อน ถ้าไม่เจอโรงเรียนเรา/ชื่อไม่ตรง ลองคู่ถัดไป)
+  const pages = {}, det = {}, weak = {}, wait = {}, dead = {};
+  for (let round = 0; round < 3; round++) {
+    const need = items.filter(it => !det[it.id] && !wait[it.id] && !dead[it.id] && cands[it.id][round]);
+    const codes = [...new Set(need.map(it => cands[it.id][round].code))].filter(c => !(c in pages));
+    const ap = actPages_(codes, deadline);
+    Object.keys(ap.pages).forEach(c => pages[c] = ap.pages[c]);
+    need.forEach(it => {
+      const cd = cands[it.id][round];
+      if (ap.failed.indexOf(cd.code) >= 0) { wait[it.id] = cd.name; return; }   // ยังเปิดไม่ได้: ไม่เปลี่ยนผล รอรอบหน้า
+      if (ap.gaveUp.indexOf(cd.code) >= 0) { dead[it.id] = cd.name; return; }
+      const pg = pages[cd.code]; if (!pg) return;
+      const o = ourEntry_(pg, it);
+      if (!o) return;
+      if (o.weak) { if (!weak[it.id]) weak[it.id] = { pg: pg, e: o.e, name: cd.name }; return; }
+      det[it.id] = { pg: pg, e: o.e, name: cd.name };
+    });
+  }
+  Object.keys(weak).forEach(id => { if (!det[id] && !wait[id]) det[id] = weak[id]; });   // ไม่มีคู่ที่ดีกว่า ใช้คู่ที่ชื่อโรงเรียนตรง
+  // 4) รวมผล
+  const matches = [], conflicts = [], withdraws = [], unmatched = [], pending = [], unreadable = [];
+  items.forEach(it => {
+    const s = sumBy[it.id], d = det[it.id];
+    const base = { itemId: it.id, no: it.no, name: it.name, cur: { result: it.result, rank: it.rank, score: it.score } };
+    if (d) {
+      const e = d.e, medal = CFG.RESULTS.indexOf(e.medal) >= 0 ? e.medal : '';
+      if (!e.score && !medal) {
+        if (d.pg.announced) withdraws.push(Object.assign(base, { webName: d.name, result: CFG.WITHDRAWN, rank: '', first: false, score: '' }));
+        return;   // ยังไม่ประกาศผลกิจกรรมนี้: ไม่ทำอะไร
+      }
+      const result = medal || 'เข้าร่วม', score = e.score;
+      const first = e.first || !!(s && s.first);
+      const x = Object.assign(base, { webName: d.name, result: result, score: score, first: first, rank: first ? '1' : '', clearFirst: !first });
+      if (s && (s.result !== result || (s.score && score && !sameScore_(s.score, score)))) {
+        x.alt = { result: s.result, score: s.score, first: first, rank: first ? '1' : '', clearFirst: !first };
+        conflicts.push(x);
+      } else matches.push(x);
+    } else if (wait[it.id]) pending.push(it.no + ' ' + it.name);
+    else if (dead[it.id]) unreadable.push(it.no + ' ' + it.name + ' (เปิดหน้า ' + dead[it.id] + ' ไม่ได้ ' + RETRY_GIVEUP + ' รอบ)');
+    else if (!al.complete && !cands[it.id].length) pending.push(it.no + ' ' + it.name + ' (รอรายชื่อกิจกรรม)');
+    else if (s && !cands[it.id].length) {
+      // ชื่อกิจกรรมไม่อยู่ในรายชื่อของเขต: ใช้หน้าสรุปอย่างเดียว (ไม่ลบชนะเลิศ เพราะยืนยันไม่ได้)
+      matches.push(Object.assign(base, { webName: s.webName, result: s.result, score: s.score, first: s.first, rank: s.first ? '1' : '', clearFirst: false, sumOnly: true }));
+    } else {
+      unmatched.push(it.no + ' ' + it.name + (cands[it.id].length ? ' (ไม่พบแถวของโรงเรียนในหน้ากิจกรรม)' : ' (ไม่พบชื่อกิจกรรมบนเว็บเขต)'));
+    }
+  });
+  return { matches: matches, conflicts: conflicts, withdraws: withdraws, unmatched: unmatched, pending: pending, unreadable: unreadable,
+    total: matches.length + conflicts.length + withdraws.length, need: items.length, done: !pending.length, acts: acts.length, actsComplete: al.complete };
+}
+
 function syncResultsNow() {
   try { syncResults(); } catch (e) { return ui_('ดึงผลไม่สำเร็จ: ' + e.message); }
   const s = JSON.parse(PropertiesService.getScriptProperties().getProperty('SYNC_LAST') || '{}');
-  ui_('อ่านผลได้ ' + (s.web || 0) + ' รายการ (กิจกรรมบนเว็บ ' + (s.acts || 0) + ')\nเพิ่ม/แก้ผล ' + (s.added || 0) + ' รายการ' +
-    (s.conflicts ? '\nหน้าสรุปกับหน้ารายกิจกรรมไม่ตรงกัน ' + s.conflicts + ' รายการ (ตัดสินใจในหน้าเว็บ)' : '') +
-    (s.withdraws ? '\nเสนอสละสิทธิ์ ' + s.withdraws + ' รายการ (ยืนยันในหน้าเว็บ)' : '') +
-    (s.pending ? '\nยังเปิดหน้าไม่ได้ ' + s.pending + ' รายการ (รอบหน้าลองต่อ)' : ''));
+  ui_('รายชื่อกิจกรรมบนเว็บเขต ' + (s.acts || 0) + ' กิจกรรม\nอ่านผลได้ ' + (s.web || 0) + ' รายการ\nเพิ่ม/แก้ผล ' + (s.added || 0) + ' รายการ\n2 หน้าไม่ตรงกัน ' + (s.conflicts || 0) + ' รายการ · เสนอสละสิทธิ์ ' + (s.withdraws || 0) + ' รายการ' +
+    (s.pending ? '\nยังเปิดหน้าไม่ได้ ' + s.pending + ' รายการ (ระบบจะลองต่อเองทุก 1 นาทีจนครบ)' : '') +
+    (s.unreadable ? '\nเปิดไม่ได้ ' + s.unreadable + ' รายการ (เลิกลองแล้ว ดูในหน้าเว็บ)' : '') +
+    '\nจับคู่ไม่ได้ ' + (s.unmatched || 0) + ' รายการ\n(ตรวจและตัดสินใจได้ในหน้าเว็บ ปุ่มดึงผลจากเว็บเขต)');
 }
 function startAutoSync() {
   stopAutoSync(true);
@@ -536,6 +641,7 @@ function startAutoSync() {
 }
 function stopAutoSync(silent) {
   ScriptApp.getProjectTriggers().filter(t => t.getHandlerFunction() === 'syncResults').forEach(t => ScriptApp.deleteTrigger(t));
+  clearFollow_();
   if (silent !== true) ui_('ปิดดึงผลอัตโนมัติแล้ว');
 }
 
@@ -562,7 +668,8 @@ function processAiQueue() {
   try {
     const sh = photosSheet_();
     const items = readItems_();
-    const queue = readPhotos_().filter(p => p.ai === AI.WAIT).slice(0, CFG.AI_PER_RUN);
+    const outIds = items.filter(i => i.result === CFG.WITHDRAWN).map(i => i.id);   // สละสิทธิ์: ไม่ตรวจ
+    const queue = readPhotos_().filter(p => p.ai === AI.WAIT && outIds.indexOf(p.itemId) < 0).slice(0, CFG.AI_PER_RUN);
     const started = Date.now();
     for (const p of queue) {
       if (Date.now() - started > 240000) break;
