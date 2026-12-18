@@ -122,3 +122,7 @@ body.is-admin .slotadm{display:flex}
 .slot.done:has(.slotimg.on) b,.slot.done:has(.slotimg.on) span,.slot.done:has(.slotimg.on) small{z-index:2;position:relative}
 .thumb{width:84px;height:63px;object-fit:cover;border-radius:8px;background:#e7efe9;float:left;margin-right:10px;cursor:zoom-in}
 .ph:after{content:'';display:block;clear:both}
+/* รูปที่ส่งเข้ามาล่าสุด */
+.prow .thumb{float:none;flex:0 0 auto;margin:0}
+.rbtns{display:flex;flex-direction:column;gap:4px}
+b.ok{color:#126b35}

@@ -68,8 +68,10 @@
   const chip = st => `<span class="chip ${STATE[st][1]}">${STATE[st][0]}</span>`;
   const medalChip = it => it.result ? `<span class="chip m-${esc(it.result)}">${esc(R.resultLabel(it))}</span>` : '<span class="chip gray">ยังไม่กรอกผล</span>';
   function bestPhoto(it) {
-    const ps = photosOf(it.id).filter(p => p.admin !== 'ให้ส่งใหม่');
-    return ps.find(p => p.admin === 'ผ่าน') || ps.slice().reverse().find(p => p.ai === 'ผ่าน') || ps[ps.length - 1] || null;
+    // ใช้รูปล่าสุดที่ผ่าน (แอดมินกดผ่าน หรือ AI ผ่าน) ครูส่งรูปใหม่มาแทน ระบบจะใช้รูปใหม่ ถ้าไม่มีรูปผ่านเลยใช้รูปล่าสุด
+    const ps = photosOf(it.id).filter(p => p.admin !== 'ให้ส่งใหม่').slice().sort((a, b) => a.time - b.time);
+    const good = ps.filter(p => p.admin === 'ผ่าน' || p.ai === 'ผ่าน');
+    return good[good.length - 1] || ps[ps.length - 1] || null;
   }
   let execsP = null;
   function execsImage() {
@@ -703,6 +705,42 @@
   // ได้เหรียญ (ทอง/เงิน/ทองแดง) แต่ยังไม่มีรูปหมู่ที่ใช้ได้
   const awardMissing = its => its.filter(i => ['ทอง', 'เงิน', 'ทองแดง'].includes(i.result) && ['none', 'redo'].includes(photoState(i)))
     .sort((a, b) => ['ทอง', 'เงิน', 'ทองแดง'].indexOf(a.result) - ['ทอง', 'เงิน', 'ทองแดง'].indexOf(b.result) || a.no - b.no);
+  /* ---------- รูปหมู่ที่ส่งเข้ามาล่าสุด (เช่น ครูส่งรูปใหม่มาแทน) ---------- */
+  const SEEN_KEY = 'kc74seenPhotos';
+  const seenAt = () => Number(ls.get(SEEN_KEY) || 0) || Date.now() - 86400000;   // ยังไม่เคยกด: นับรูปใน 24 ชม.ล่าสุดเป็นรูปใหม่
+  function recentPhotos(its) {
+    const out = [];
+    its.forEach(it => {
+      const ps = photosOf(it.id).slice().sort((a, b) => a.time - b.time);
+      ps.forEach((p, k) => out.push({ it, p, k, n: ps.length }));
+    });
+    return out.sort((a, b) => b.p.time - a.p.time);
+  }
+  function recentCard(its) {
+    const all = recentPhotos(its), seen = seenAt();
+    const fresh = all.filter(x => x.p.time > seen), reps = all.filter(x => x.k > 0);
+    const show = state.recentAll ? all.slice(0, 80) : (fresh.length ? fresh : all).slice(0, fresh.length ? 15 : 5);
+    const t = ms => new Date(ms).toLocaleString('th-TH', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+    return `<div class="card adminonly"><div class="boxhead"><h3>🆕 รูปหมู่ที่ส่งเข้ามาล่าสุด</h3>${fresh.length ? `<span class="chip amber">ใหม่ ${fresh.length}</span>` : ''}</div>
+      <p class="muted">${ls.get(SEEN_KEY) ? 'นับรูปใหม่ตั้งแต่กดดูแล้วครั้งล่าสุด ' + t(seen) : 'นับรูปใน 24 ชม.ล่าสุดเป็นรูปใหม่'} · ส่งรูปแทนรูปเดิม (รายการเดียวมีหลายรูป) ${reps.length} รูป${fresh.length > 15 && !state.recentAll ? ' · แสดง 15 รูปแรก' : ''}${fresh.length ? '' : ' · ไม่มีรูปใหม่ แสดง 5 รูปล่าสุด'}</p>
+      ${show.map(({ it, p, k, n }) => `<div class="prow">
+        <img class="thumb" data-thumb="${esc(p.id)}" alt="">
+        <span class="grow"><b>${esc(it.no)} ${esc(it.name)}</b>
+          <small>${t(p.time)}${p.sender ? ' · ' + esc(p.sender) : ''} · AI: ${esc(p.ai || '-')}${p.admin ? ' · แอดมิน: ' + esc(p.admin) : ''}</small>
+          <small>${p.time > seen ? '<b class="warnt">ใหม่</b> · ' : ''}${n > 1 ? `รูปที่ ${k + 1} จาก ${n}${k > 0 ? ' (ส่งแทนรูปเดิม)' : ''}` : 'รูปแรก'}${bestPhoto(it) && bestPhoto(it).id === p.id ? ' · <b class="ok">✓ ใช้ทำภาพแสดงความยินดี</b>' : ''}</small></span>
+        <span class="rbtns"><button class="sm" data-open="${esc(it.id)}">เปิด</button>${it.result && it.result !== 'เข้าร่วม' ? `<button class="sm" data-rpost="${esc(it.id)}">ภาพโพสต์</button>` : ''}</span>
+      </div>`).join('') || '<p class="muted">ยังไม่มีรูปหมู่</p>'}
+      <div class="btnrow"><button class="sm" id="seenAll">ทำเครื่องหมายว่าดูแล้วทั้งหมด</button>
+        <button class="sm" id="recentAll">${state.recentAll ? 'ย่อ' : 'แสดงทั้งหมด (80 รูปล่าสุด)'}</button></div></div>`;
+  }
+  function bindRecent() {
+    if ($('#seenAll')) $('#seenAll').onclick = () => { ls.set(SEEN_KEY, String(Date.now())); render(); };
+    if ($('#recentAll')) $('#recentAll').onclick = () => { state.recentAll = !state.recentAll; render(); };
+    document.querySelectorAll('[data-rpost]').forEach(b => b.onclick = e => {
+      e.stopPropagation(); const it = D.items.find(i => i.id === b.dataset.rpost); if (it) dlPoster(it, 1080, b);
+    });
+    loadThumbs();
+  }
   function pageProgress() {
     if ((state.pMode || (afterDue() ? 'group' : 'train')) === 'train') return pageTrain();
     const its = D.items.filter(i => state.pDay === 'all' || i.date === state.pDay);
@@ -722,6 +760,7 @@
       <div class="stats">${stat('ยังไม่ส่ง', g.none.length + g.redo.length)}${stat('รอ AI ตรวจ', g.wait.length)}${stat('AI เตือน', g.warn.length)}${stat('ผ่าน', g.pass.length)}</div>
       ${D.aiPending ? `<p class="muted">รูปในคิวรอ AI ตรวจทั้งหมด ${D.aiPending} รูป (ตรวจทุก 5 นาที ถ้าโควตา AI หมดจะตรวจต่อเองเมื่อโควตากลับมา)</p>` : ''}
       ${D.config.aiReady ? '' : '<p class="muted">ยังไม่ได้ตั้งค่า AI ตรวจรูป — รูปจะรอให้แอดมินตรวจเอง</p>'}
+      ${recentCard(its)}
       ${(() => { const aw = awardMissing(its); return `<div class="card adminonly"><h3>🏅 ทวงรูปรายการที่ได้รางวัล</h3>
         <p class="muted">ได้เหรียญแล้วแต่ยังไม่มีรูปหมู่ <b>${aw.length}</b> รายการ — ใช้รูปนี้ทำภาพแสดงความยินดี ถ่ายภายหลังได้</p>
         ${aw.length ? `<button class="primary" id="copyAward">คัดลอกข้อความทวงรูป (วางใน LINE)</button><span id="amsg" class="muted"></span>` : '<p class="msg ok">✓ รายการที่ได้รางวัลมีรูปครบแล้ว</p>'}</div>`; })()}
@@ -731,6 +770,7 @@
     bindChips('pDay'); bindMode();
     document.querySelectorAll('[data-open]').forEach(r => r.onclick = () => { state.page = 'send'; state.item = r.dataset.open; render(); window.scrollTo(0, 0); });
     if (admin) {
+      bindRecent();
       if ($('#copyAward')) $('#copyAward').onclick = async () => {
         const aw = awardMissing(its);
         const ic = { 'ทอง': '🥇', 'เงิน': '🥈', 'ทองแดง': '🥉' };
